@@ -31,7 +31,8 @@ fn this_program() -> Result<PathBuf> {
 mod imp {
     use super::*;
 
-    const ICONS: [(&str, &[u8]); 2] = [("256x256", include_bytes!("../icons/128x128@2x.png")), ("512x512", include_bytes!("../icons/icon.png"))];
+    /// The white logo from the README, which suits dark launchers and bars.
+    const ICONS: [(&str, &[u8]); 2] = [("256x256", include_bytes!("../icons/menu-256.png")), ("512x512", include_bytes!("../icons/menu-512.png"))];
 
     /// Named after the window class so docks and task bars match the window to it.
     fn entry_path() -> Option<PathBuf> {
