@@ -153,7 +153,7 @@ impl InstalledMod {
             meta.name = format!("{base} ({})", opt.label);
             meta.active_option = 0;
             let id = format!("{}-{}", slug(&meta.name), unique_suffix());
-            let dest = mods_dir().join(&id);
+            let dest = staging_dir(&id);
             std::fs::create_dir_all(dest.join("options"))?;
             std::fs::rename(self.dir.join("options").join(&opt.dir), dest.join("options").join(&opt.dir))?;
             if let Some(p) = self.preview_path() {
@@ -161,6 +161,7 @@ impl InstalledMod {
             }
             meta.options = vec![opt];
             write_json(&dest.join(META_FILE), &meta)?;
+            publish_staged(&id)?;
             ids.push(id);
         }
         self.meta.name = format!("{base} ({})", self.meta.options[0].label);
@@ -225,6 +226,9 @@ pub fn load_library() -> Vec<InstalledMod> {
             continue;
         }
         let id = entry.file_name().to_string_lossy().to_string();
+        if id.starts_with(STAGING_PREFIX) {
+            continue;
+        }
         // Mods installed before the app was called ACMM.
         let old_meta = dir.join("aocmm.json");
         if old_meta.is_file() && !dir.join(META_FILE).exists() {
@@ -450,7 +454,7 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
 
 fn install_new(prepared: &PreparedInstall, cands: &[&Candidate], meta: ModMeta, gb_file: Option<u64>) -> Result<String> {
     let id = format!("{}-{}", slug(&meta.name), unique_suffix());
-    let dest = mods_dir().join(&id);
+    let dest = staging_dir(&id);
     std::fs::create_dir_all(&dest)?;
 
     let result = (|| -> Result<()> {
@@ -477,13 +481,26 @@ fn install_new(prepared: &PreparedInstall, cands: &[&Candidate], meta: ModMeta, 
             std::fs::copy(preview, dest.join(&name))?;
             meta.preview = Some(name);
         }
-        write_json(&dest.join(META_FILE), &meta)
+        write_json(&dest.join(META_FILE), &meta)?;
+        publish_staged(&id)
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_dir_all(&dest);
         return Err(e);
     }
     Ok(id)
+}
+
+/// New mods are built under a hidden name and renamed into place once complete, so a
+/// library reload never sees a half-written mod (and saves default info over it).
+const STAGING_PREFIX: &str = ".staging-";
+
+fn staging_dir(id: &str) -> PathBuf {
+    mods_dir().join(format!("{STAGING_PREFIX}{id}"))
+}
+
+fn publish_staged(id: &str) -> Result<()> {
+    std::fs::rename(staging_dir(id), mods_dir().join(id)).with_context(|| format!("finishing the install of {id}"))
 }
 
 fn load_one(id: &str) -> Result<InstalledMod> {
