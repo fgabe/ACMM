@@ -1,4 +1,19 @@
-# ACMM — Age of Calamity Mod Manager
+<p align="center">
+  <img src=".github/assets/logo.png" alt="ACMM logo" width="160">
+</p>
+
+<h1 align="center">ACMM</h1>
+
+<p align="center">
+  <strong>Age of Calamity Mod Manager</strong><br>
+  Install, order and merge mods for <em>Hyrule Warriors: Age of Calamity</em> — on emulators and on Switch.
+</p>
+
+<p align="center">
+  <a href="https://github.com/fgabe/acmm/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/fgabe/acmm?label=release"></a>
+  <a href="https://github.com/fgabe/acmm/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/fgabe/acmm/build.yml?branch=main"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational">
+</p>
 
 A mod manager and merger for **Hyrule Warriors: Age of Calamity** (Switch), in the spirit of TKMM/UKMM.
 It runs on Windows and Linux (Tauri app, with a command-line mode in the same executable).
