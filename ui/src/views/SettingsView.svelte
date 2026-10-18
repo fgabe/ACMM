@@ -107,6 +107,7 @@
             <div class="src-head">
               <span class="status ok"><Icon name="check" size={15} stroke={2.4} />Game {s.game_source.version ?? '?'}</span>
               {#if s.game_source.build_id}<span class="mono muted" title="Executable build id">build {s.game_source.build_id.slice(0, 16)}…</span>{/if}
+              <span class="muted">{s.game_source.dlc_packs.length ? `DLC pack ${s.game_source.dlc_packs.join(', ')}` : 'no DLC'}</span>
             </div>
             {#each s.game_source.files as f (f)}<div class="mono truncate soft" title={f}>{fileName(f)}</div>{/each}
           </div>

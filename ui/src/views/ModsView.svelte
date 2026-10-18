@@ -88,6 +88,11 @@
   }
 
   const isGb = $derived(sel?.gb_id != null);
+  /** DLC packs a mod needs that the user's game files don't include (only known when read from .xci/.nsp). */
+  function missingDlc(m: (typeof store.mods)[number]): number[] {
+    const have = store.snap?.settings.game_source?.dlc_packs;
+    return have ? m.dlc.filter((d) => !have.includes(d)) : [];
+  }
   let menu = $state<{ x: number; y: number; id: string } | null>(null);
 
   function startEdit() {
@@ -132,7 +137,7 @@
 
   function status(m: (typeof store.mods)[number]) {
     if (!m.enabled) return { text: 'Disabled', cls: 'muted' };
-    if (m.unknown > 0) return { text: `${m.unknown} unknown`, cls: 'bad' };
+    if (m.unknown > 0) return { text: `${m.unknown} not in game`, cls: 'bad' };
     if (m.loses > 0) return { text: `Loses ${m.loses}`, cls: 'warn' };
     if (m.wins > 0) return { text: `Wins ${m.wins}`, cls: 'accent' };
     return { text: '—', cls: 'muted' };
@@ -251,7 +256,7 @@
                 >
               </td>
               <td class="c-pos mono muted">{i + 1}</td>
-              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
+              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
               <td class="c-ver mono soft truncate">{m.version || '—'}</td>
               <td class="c-cat soft truncate">{m.category || '—'}</td>
               <td class="c-status {st.cls}">
@@ -326,6 +331,7 @@
               </dd>
               <dt>Size</dt><dd>{humanSize(sel.size)}</dd>
               <dt>Assets</dt><dd>{sel.assets}</dd>
+              {#if sel.dlc.length}<dt>Needs</dt><dd>DLC pack {sel.dlc.join(', ')}</dd>{/if}
               {#if isGb}<dt>Source</dt><dd>GameBanana</dd>{:else if sel.url}<dt>Link</dt><dd><a href={sel.url} onclick={(e) => { e.preventDefault(); act.openLink(sel.url); }}>Mod page</a></dd>{/if}
             </dl>
             {#if details && Object.keys(details.patches).length}
@@ -334,9 +340,14 @@
                 {#each Object.entries(details.patches) as [rdb, n] (rdb)}<div class="soft">{rdb} · {n} asset{n === 1 ? '' : 's'}</div>{/each}
               </div>
             {/if}
+            {#if missingDlc(sel).length}
+              <div class="notice warn">
+                This mod changes assets from <strong>DLC pack {missingDlc(sel).join(', ')}</strong>, which isn't in your game files. It still merges, but those changes only show up in-game if you own and install that DLC.
+              </div>
+            {/if}
             {#if details?.unknown.length}
               <div class="notice bad">
-                <strong>{details.unknown.length} asset(s) not in your game files</strong> will be skipped. Was the mod made for DLC or another game version?
+                <strong>{details.unknown.length} asset(s) aren't part of your game version</strong> and will be skipped. The mod was probably made for another version of the game.
                 <div class="mono">{details.unknown.slice(0, 12).join(', ')}{details.unknown.length > 12 ? ', …' : ''}</div>
               </div>
             {/if}
@@ -774,6 +785,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .badge-opt.badge-warn {
+    border-color: var(--warn-line);
+    color: var(--warn);
   }
   .small-text {
     margin: 0;

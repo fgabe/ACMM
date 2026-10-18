@@ -13,7 +13,7 @@ export type Settings = {
   game_source: GameSource | null;
 };
 
-export type GameSource = { files: string[]; keys: string; version: string | null; build_id: string | null };
+export type GameSource = { files: string[]; keys: string; version: string | null; build_id: string | null; dlc_packs: number[] };
 
 /** Executable build the Performance panel's patches are made for (game 1.3.0). */
 export const PERF_BUILD = 'C3CF52BF2B05D7310884971B50BCCCB8974577BC';
@@ -53,6 +53,7 @@ export type ModRow = {
   active_option: number;
   gb_id: number | null;
   update: boolean;
+  dlc: number[];
 };
 
 export type Snapshot = {

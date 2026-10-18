@@ -143,6 +143,8 @@ pub struct ModRow {
     active_option: usize,
     gb_id: Option<u64>,
     update: bool,
+    /// DLC packs whose assets this mod replaces.
+    dlc: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -208,6 +210,12 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
                 active_option: m.meta.active_option,
                 gb_id: m.meta.gamebanana.as_ref().map(|g| g.mod_id),
                 update: s.gb_updates.contains_key(&m.id),
+                dlc: s.index.as_ref().map_or_else(Vec::new, |i| {
+                    let mut packs: Vec<u8> = m.contents.data.keys().filter_map(|k| i.dlc_pack(*k)).collect();
+                    packs.sort_unstable();
+                    packs.dedup();
+                    packs
+                }),
             }
         })
         .collect();

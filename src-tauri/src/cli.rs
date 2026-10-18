@@ -225,6 +225,7 @@ fn game_files(args: &[String]) -> anyhow::Result<()> {
     }
     println!("Version: {}", game.display_version().unwrap_or_else(|| "?".into()));
     println!("Executable build id: {}", game.main_build_id().unwrap_or_else(|e| format!("? ({e:#})")));
+    println!("DLC packs: {:?}", game.dlc_packs());
     if let Some(dest) = out {
         let x = nx::extract_rdbs(&game, &dest, &mut |m| println!("{m}"))?;
         println!("Extracted {} RDB files to {}", x.rdbs, x.romfs.display());

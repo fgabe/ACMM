@@ -710,6 +710,24 @@ impl GameFiles {
     }
 
     /// The display version ("1.3.0") from the update's (or base's) control data.
+    /// DLC packs among these files: each carries `asset/X.rdb.binN_0` for its pack N.
+    pub fn dlc_packs(&self) -> Vec<u8> {
+        let mut packs: Vec<u8> = self
+            .ncas
+            .iter()
+            .filter(|n| n.title_id & !0xFFF == BASE_TITLE + 0x1000 && matches!(n.content_type, ContentType::Data | ContentType::PublicData))
+            .filter_map(|n| n.romfs().ok())
+            .flat_map(|r| r.list("asset").unwrap_or_default())
+            .filter_map(|f| {
+                let (_, tail) = f.name.split_once(".rdb.bin")?;
+                tail.split('_').next()?.parse::<u8>().ok()
+            })
+            .collect();
+        packs.sort_unstable();
+        packs.dedup();
+        packs
+    }
+
     /// The highest one when both the base game's and the update's control data are present.
     pub fn display_version(&self) -> Option<String> {
         let read = |n: &Nca| -> Option<String> {
@@ -761,6 +779,9 @@ pub struct GameSource {
     pub fingerprint: Vec<(u64, u64)>,
     pub version: Option<String>,
     pub build_id: Option<String>,
+    /// DLC packs present (the N of the `X.rdb.binN_0` files they carry).
+    #[serde(default)]
+    pub dlc_packs: Vec<u8>,
 }
 
 fn fingerprint(files: &[PathBuf]) -> Vec<(u64, u64)> {
@@ -796,7 +817,11 @@ impl GameSource {
             std::fs::remove_dir_all(&dir)?;
         }
         let x = extract_rdbs(&game, &dir, log)?;
-        Ok(Self { fingerprint: fingerprint(&files), files, keys, version: x.version, build_id: x.build_id })
+        let dlc_packs = game.dlc_packs();
+        if !dlc_packs.is_empty() {
+            log(format!("DLC found: pack {}", dlc_packs.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")));
+        }
+        Ok(Self { fingerprint: fingerprint(&files), files, keys, version: x.version, build_id: x.build_id, dlc_packs })
     }
 }
 

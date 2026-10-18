@@ -1,4 +1,5 @@
-//! Index of the user's game dump: which vanilla `.rdb` files list each KTID.
+//! Index of the user's game dump: which vanilla `.rdb` files list each KTID, and which
+//! assets come from DLC.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -16,12 +17,20 @@ struct Fingerprint {
     files: Vec<(String, u64, u64)>,
 }
 
+/// Bump when the cached index layout changes.
+const INDEX_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameIndex {
+    #[serde(default)]
+    version: u32,
     fingerprint: Fingerprint,
     pub rdb_names: Vec<String>,
     /// KTID -> indices into `rdb_names`.
     map: HashMap<u32, Vec<u16>>,
+    /// KTID -> DLC pack whose data holds it (from `#N` in the entry name).
+    #[serde(default)]
+    dlc: HashMap<u32, u8>,
 }
 
 impl GameIndex {
@@ -35,6 +44,11 @@ impl GameIndex {
             .into_iter()
             .flatten()
             .map(|&i| self.rdb_names[i as usize].as_str())
+    }
+
+    /// DLC pack (1, 2, 3…) holding this asset's packed data, if it isn't base-game data.
+    pub fn dlc_pack(&self, ktid: Ktid) -> Option<u8> {
+        self.dlc.get(&ktid.0).copied()
     }
 
     pub fn contains(&self, ktid: Ktid) -> bool {
@@ -63,6 +77,7 @@ impl GameIndex {
         let asset = romfs.join("asset");
         let mut rdb_names = Vec::new();
         let mut map: HashMap<u32, Vec<u16>> = HashMap::new();
+        let mut dlc: HashMap<u32, u8> = HashMap::new();
         for (name, _, _) in &fingerprint.files {
             let rdb = match Rdb::open(&asset.join(name)) {
                 Ok(r) => r,
@@ -78,15 +93,27 @@ impl GameIndex {
                 if !list.contains(&idx) {
                     list.push(idx);
                 }
+                if let Some(pack) = dlc_pack_of(&entry.name) {
+                    dlc.insert(entry.file_ktid.0, pack);
+                }
             }
         }
-        let index = GameIndex { fingerprint, rdb_names, map };
+        let index = GameIndex { version: INDEX_VERSION, fingerprint, rdb_names, map, dlc };
         if let Err(e) = write_json(&cache, &index) {
             log(format!("Warning: could not save index cache: {e:#}"));
         }
         log(format!("Indexed {} assets.", index.map.len()));
         Ok(index)
     }
+}
+
+/// Packed entries are named `<offset>@<size>`, plus `#N` (and `&…`) when the data sits in
+/// `X.rdb.binN`, which DLC pack N provides.
+fn dlc_pack_of(name: &[u8]) -> Option<u8> {
+    let name = std::str::from_utf8(name).ok()?.trim_end_matches('\0');
+    let after = name.split_once('#')?.1;
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|&n| n > 0)
 }
 
 fn fingerprint(romfs: &Path) -> Result<Fingerprint> {
@@ -110,4 +137,31 @@ fn fingerprint(romfs: &Path) -> Result<Fingerprint> {
         bail!("no .rdb files found in {}", asset.display());
     }
     Ok(Fingerprint { romfs: romfs.to_path_buf(), files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dlc_pack_of;
+
+    #[test]
+    fn reads_dlc_pack_from_entry_names() {
+        assert_eq!(dlc_pack_of(b"0@f4#1&0"), Some(1));
+        assert_eq!(dlc_pack_of(b"2a@1f3#3\0"), Some(3));
+        assert_eq!(dlc_pack_of(b"5f4451e@54"), None);
+        assert_eq!(dlc_pack_of(b""), None);
+    }
+
+    /// Needs a RomFS dump: `AOCMM_TEST_ROMFS=<romfs> cargo test -p aocmm-core -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_dump_tags_dlc_assets() {
+        let Some(romfs) = std::env::var_os("AOCMM_TEST_ROMFS") else { return };
+        let idx = super::GameIndex::load_or_build(std::path::Path::new(&romfs), true, &mut |_| {}).unwrap();
+        let mut per_pack = std::collections::BTreeMap::new();
+        for &k in idx.dlc.values() {
+            *per_pack.entry(k).or_insert(0usize) += 1;
+        }
+        eprintln!("DLC-tagged assets per pack: {per_pack:?}");
+        assert_eq!(per_pack.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+    }
 }

@@ -22,7 +22,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
 - Profiles (separate load orders and enabled sets)
 - Conflicts view showing which mod wins each overlapping asset or file
-- Per-mod details: which RDBs it patches, assets missing from your dump, preview image and editable info
+- Per-mod details: which RDBs it patches, which DLC it needs, assets not in your game version, preview image and info
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
 - Safe output: only files written by the last merge are ever removed (tracked in `.aocmm-manifest.json`)
@@ -65,7 +65,7 @@ For each enabled mod, from highest to lowest priority:
 The writer reproduces the game's own external files byte for byte. `aoc-mod-manager check-dump <romfs>` verifies
 this against your dump.
 
-Assets from DLC packs that aren't in your dump are reported as *unknown* and skipped.
+DLC assets are listed in the update's RDBs, so mods for DLC content merge like any other. The app shows which DLC pack a mod needs and warns when your game files don't include it. Assets that aren't part of your game version at all are reported and skipped.
 
 ## Command line
 

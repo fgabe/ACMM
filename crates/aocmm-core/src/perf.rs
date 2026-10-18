@@ -92,6 +92,15 @@ impl Source {
 struct CachedSource {
     file_id: u64,
     file_name: String,
+    /// When GameBanana was last asked for a newer file (unix seconds).
+    #[serde(default)]
+    checked_at: u64,
+}
+
+const RECHECK_SECS: u64 = 24 * 60 * 60;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn perf_cache() -> PathBuf {
@@ -105,7 +114,12 @@ fn load_source(src: Source, log: &mut dyn FnMut(String)) -> Result<Vec<Pchtxt>> 
     let zip_path = dir.join(format!("{}.zip", src.key()));
     let meta_path = dir.join(format!("{}.json", src.key()));
 
-    // Refresh from GameBanana when online so author updates are picked up.
+    // Ask GameBanana for author updates at most once a day; otherwise use the cache.
+    let cached: Option<CachedSource> = read_json(&meta_path).ok();
+    let fresh = cached.as_ref().is_some_and(|c| now_secs().saturating_sub(c.checked_at) < RECHECK_SECS);
+    if fresh && zip_path.is_file() {
+        return read_patches(&zip_path, src);
+    }
     match gb::mod_page(src.mod_id()) {
         Ok(page) => {
             let file = page
@@ -113,18 +127,20 @@ fn load_source(src: Source, log: &mut dyn FnMut(String)) -> Result<Vec<Pchtxt>> 
                 .iter()
                 .find(|f| src.matches(&f.name))
                 .with_context(|| format!("the expected file is no longer on GameBanana mod {}", src.mod_id()))?;
-            let cached: Option<CachedSource> = read_json(&meta_path).ok();
             if cached.is_none_or(|c| c.file_id != file.id) || !zip_path.is_file() {
                 log(format!("Downloading {} from GameBanana…", file.name));
                 gb::download(file, &zip_path, &mut |_, _| {})?;
-                write_json(&meta_path, &CachedSource { file_id: file.id, file_name: file.name.clone() })?;
             }
+            write_json(&meta_path, &CachedSource { file_id: file.id, file_name: file.name.clone(), checked_at: now_secs() })?;
         }
         Err(e) if zip_path.is_file() => log(format!("GameBanana unreachable, using the cached {} patch ({e:#})", src.key())),
         Err(e) => return Err(e.context("the Performance panel needs to download its patches from GameBanana once")),
     }
+    read_patches(&zip_path, src)
+}
 
-    let file = std::fs::File::open(&zip_path)?;
+fn read_patches(zip_path: &std::path::Path, src: Source) -> Result<Vec<Pchtxt>> {
+    let file = std::fs::File::open(zip_path)?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).context("cached patch archive is damaged; it will be downloaded again")?;
     let mut out = Vec::new();
     for i in 0..zip.len() {

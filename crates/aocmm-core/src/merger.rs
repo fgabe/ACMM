@@ -216,7 +216,7 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
             }
         }
         if targets.is_empty() {
-            ctx.warn(format!("[{mod_name}] {ktid} isn't listed in any RDB of your dump (DLC or a different game version?); skipped"));
+            ctx.warn(format!("[{mod_name}] {ktid} isn't an asset of your game version (mod made for another version?); skipped"));
             continue;
         }
 
