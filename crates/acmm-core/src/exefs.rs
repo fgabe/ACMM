@@ -54,7 +54,8 @@ impl Pchtxt {
                     enabled = false;
                     in_block = true;
                 } else if lower == "stop" {
-                    in_block = false;
+                    // Emulators stop reading the whole file here, not just the block.
+                    break;
                 }
                 // Other `@` lines (author tags…) are ignored, like the emulators do.
                 continue;
@@ -178,8 +179,10 @@ impl Combined {
                     let _ = writeln!(s, "{off:08x} {hex} // {}", w.comment);
                 }
             }
-            let _ = writeln!(s, "@stop");
         }
+        // Only once, at the end: emulators ignore everything after the first `@stop`.
+        let _ = writeln!(s);
+        let _ = writeln!(s, "@stop");
         s
     }
 }
@@ -217,9 +220,29 @@ mod tests {
 
     #[test]
     fn disabled_blocks_are_skipped() {
-        let p = Pchtxt::parse("@nsobid-AB\n@disabled\n00000010 00\n@stop\n@enabled\n00000020 01\n@stop\n").unwrap();
+        let p = Pchtxt::parse("@nsobid-AB\n@disabled\n00000010 00\n@enabled\n00000020 01\n@stop\n").unwrap();
         assert_eq!(p.by_build["AB"].len(), 1);
         assert_eq!(p.by_build["AB"][0].offset, 0x20);
+    }
+
+    #[test]
+    fn nothing_after_stop_is_read() {
+        // Like Eden, yuzu and Ryujinx: the first `@stop` ends the file.
+        let p = Pchtxt::parse("@nsobid-AB\n@enabled\n00000010 00\n@stop\n@enabled\n00000020 01\n").unwrap();
+        assert_eq!(p.by_build["AB"].iter().map(|w| w.offset).collect::<Vec<_>>(), [0x10]);
+    }
+
+    #[test]
+    fn merged_file_keeps_every_section_readable() {
+        let mut c = Combined::default();
+        for (label, off) in [("A", 0x110u32), ("B", 0x210), ("C", 0x310)] {
+            c.add(label, vec![Write { offset: off, bytes: vec![1, 2, 3, 4], comment: String::new() }]);
+        }
+        let text = c.to_pchtxt("AB");
+        assert_eq!(text.matches("@stop").count(), 1);
+        assert!(text.trim_end().ends_with("@stop"));
+        let back = Pchtxt::parse(&text).unwrap();
+        assert_eq!(back.by_build["AB"].iter().map(|w| w.offset).collect::<Vec<_>>(), [0x110, 0x210, 0x310]);
     }
 
     #[test]
