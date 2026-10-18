@@ -24,6 +24,7 @@ pub struct ModMeta {
     pub author: String,
     pub description: String,
     pub url: String,
+    pub category: String,
     /// File name of the preview image inside the mod folder.
     pub preview: Option<String>,
     /// Where it was installed from.

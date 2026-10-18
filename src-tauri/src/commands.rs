@@ -1,0 +1,827 @@
+//! Tauri commands: the bridge between the web UI and `aocmm-core`.
+//!
+//! The UI never holds authoritative state. It calls `get_state` and re-fetches
+//! whenever the backend emits `state-changed`.
+
+use aocmm_core::config::{self, ProfileMod, Profiles, Settings, DEFAULT_PROFILE};
+use aocmm_core::index::GameIndex;
+use aocmm_core::merger::{self, ConflictKind, Event, Level, MergeJob};
+use aocmm_core::mods::{self, InstalledMod, ModMeta, PreparedInstall};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Clone, Serialize)]
+pub struct LogLine {
+    level: &'static str,
+    text: String,
+}
+
+fn level_name(l: Level) -> &'static str {
+    match l {
+        Level::Info => "info",
+        Level::Warn => "warn",
+        Level::Error => "error",
+        Level::Success => "success",
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    settings: Settings,
+    profiles: Profiles,
+    library: Vec<InstalledMod>,
+    index: Option<GameIndex>,
+    index_loading: bool,
+    index_error: Option<String>,
+    prepared: HashMap<u64, PreparedInstall>,
+    next_token: u64,
+    merging: bool,
+    log: Vec<LogLine>,
+}
+
+pub struct AppState(Mutex<Inner>);
+
+impl AppState {
+    pub fn load() -> Self {
+        let mut inner = Inner { settings: Settings::load(), profiles: Profiles::load(), ..Default::default() };
+        if !inner.profiles.profiles.contains_key(&inner.settings.current_profile) {
+            inner.settings.current_profile = DEFAULT_PROFILE.into();
+        }
+        inner.reload_library();
+        Self(Mutex::new(inner))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl Inner {
+    fn reload_library(&mut self) {
+        self.library = mods::load_library();
+        let ids: Vec<String> = self.library.iter().map(|m| m.id.clone()).collect();
+        self.profiles.sync(&ids, &self.settings.current_profile);
+        let _ = self.profiles.save();
+    }
+
+    fn order(&self) -> &Vec<ProfileMod> {
+        &self.profiles.profiles[&self.settings.current_profile]
+    }
+
+    fn order_mut(&mut self) -> &mut Vec<ProfileMod> {
+        self.profiles.profiles.entry(self.settings.current_profile.clone()).or_default()
+    }
+
+    fn mod_by_id(&self, id: &str) -> Option<&InstalledMod> {
+        self.library.iter().find(|m| m.id == id)
+    }
+
+    fn enabled_mods(&self) -> Vec<&InstalledMod> {
+        self.order().iter().filter(|p| p.enabled).filter_map(|p| self.mod_by_id(&p.id)).collect()
+    }
+
+    fn push_log(&mut self, level: Level, text: impl Into<String>) -> LogLine {
+        let line = LogLine { level: level_name(level), text: text.into() };
+        self.log.push(line.clone());
+        if self.log.len() > 5000 {
+            self.log.drain(..1000);
+        }
+        line
+    }
+
+    fn save(&self) -> CmdResult<()> {
+        self.profiles.save().map_err(err)?;
+        self.settings.save().map_err(err)
+    }
+}
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit("state-changed", ());
+}
+
+fn log(app: &AppHandle, level: Level, text: impl Into<String>) {
+    let line = app.state::<AppState>().lock().push_log(level, text);
+    let _ = app.emit("log", line);
+}
+
+// ---------- state snapshot ----------
+
+#[derive(Serialize)]
+pub struct ModRow {
+    id: String,
+    name: String,
+    version: String,
+    author: String,
+    category: String,
+    description: String,
+    url: String,
+    source: String,
+    enabled: bool,
+    has_preview: bool,
+    assets: usize,
+    rdbs: Vec<String>,
+    files: usize,
+    size: u64,
+    warnings: Vec<String>,
+    unknown: usize,
+    wins: usize,
+    loses: usize,
+}
+
+#[derive(Serialize)]
+pub struct IndexStatus {
+    ready: bool,
+    loading: bool,
+    rdbs: usize,
+    assets: usize,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    settings: Settings,
+    merged_output: Option<PathBuf>,
+    output_has_merge: bool,
+    profiles: Vec<String>,
+    mods: Vec<ModRow>,
+    pending: usize,
+    merging: bool,
+    index: IndexStatus,
+    app_dir: PathBuf,
+    version: &'static str,
+}
+
+#[tauri::command]
+pub fn get_state(state: State<'_, AppState>) -> Snapshot {
+    let s = state.lock();
+    let enabled = s.enabled_mods();
+    let mut stats: HashMap<&str, (usize, usize)> = HashMap::new();
+    for c in merger::find_conflicts(&enabled).iter().filter(|c| c.kind != ConflictKind::Rdb) {
+        for (pos, &mi) in c.mods.iter().enumerate() {
+            let e = stats.entry(enabled[mi].id.as_str()).or_default();
+            if pos == 0 { e.0 += 1 } else { e.1 += 1 }
+        }
+    }
+    let mods = s
+        .order()
+        .iter()
+        .filter_map(|pm| s.mod_by_id(&pm.id).map(|m| (pm, m)))
+        .map(|(pm, m)| {
+            let (wins, loses) = stats.get(m.id.as_str()).copied().unwrap_or_default();
+            ModRow {
+                id: m.id.clone(),
+                name: m.meta.name.clone(),
+                version: m.meta.version.clone(),
+                author: m.meta.author.clone(),
+                category: m.meta.category.clone(),
+                description: m.meta.description.clone(),
+                url: m.meta.url.clone(),
+                source: m.meta.source.clone(),
+                enabled: pm.enabled,
+                has_preview: m.preview_path().is_some(),
+                assets: m.contents.data.len(),
+                rdbs: m.contents.rdbs.keys().cloned().collect(),
+                files: m.contents.files.len(),
+                size: m.contents.total_bytes,
+                warnings: m.contents.warnings.clone(),
+                unknown: s.index.as_ref().map_or(0, |i| m.contents.data.keys().filter(|k| !i.contains(**k)).count()),
+                wins,
+                loses,
+            }
+        })
+        .collect();
+    let merged_output = s.settings.merged_output();
+    Snapshot {
+        output_has_merge: merged_output.as_ref().is_some_and(|p| p.join(merger::MANIFEST_FILE).exists()),
+        merged_output,
+        settings: s.settings.clone(),
+        profiles: s.profiles.profiles.keys().cloned().collect(),
+        mods,
+        pending: s.profiles.pending(&s.settings.current_profile),
+        merging: s.merging,
+        index: IndexStatus {
+            ready: s.index.is_some(),
+            loading: s.index_loading,
+            rdbs: s.index.as_ref().map_or(0, |i| i.rdb_names.len()),
+            assets: s.index.as_ref().map_or(0, |i| i.ktid_count()),
+            error: s.index_error.clone(),
+        },
+        app_dir: config::app_dir(),
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+#[tauri::command]
+pub fn get_log(state: State<'_, AppState>) -> Vec<LogLine> {
+    state.lock().log.clone()
+}
+
+#[derive(Serialize)]
+pub struct ModDetails {
+    files: Vec<String>,
+    patches: BTreeMap<String, usize>,
+    unknown: Vec<String>,
+    dir: PathBuf,
+}
+
+#[tauri::command]
+pub fn get_mod_details(state: State<'_, AppState>, id: String) -> CmdResult<ModDetails> {
+    let s = state.lock();
+    let m = s.mod_by_id(&id).ok_or("mod not found")?;
+    let mut files: Vec<String> = m.contents.data.keys().map(|k| format!("romfs/asset/data/{}", k.external_file_name())).collect();
+    files.extend(m.contents.rdbs.keys().map(|n| format!("romfs/asset/{n}")));
+    files.extend(m.contents.files.keys().cloned());
+    let mut patches = BTreeMap::new();
+    let mut unknown = Vec::new();
+    if let Some(idx) = &s.index {
+        for k in m.contents.data.keys() {
+            let mut any = false;
+            for r in idx.rdbs_for(*k) {
+                *patches.entry(r.to_string()).or_default() += 1;
+                any = true;
+            }
+            if !any {
+                unknown.push(k.to_string());
+            }
+        }
+    }
+    Ok(ModDetails { files, patches, unknown, dir: m.dir.clone() })
+}
+
+#[tauri::command]
+pub fn get_preview(state: State<'_, AppState>, id: String) -> Option<String> {
+    let path = state.lock().mod_by_id(&id)?.preview_path()?;
+    let bytes = std::fs::read(&path).ok()?;
+    let mime = match path.extension()?.to_string_lossy().to_lowercase().as_str() {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+// ---------- load order ----------
+
+#[tauri::command]
+pub fn set_enabled(app: AppHandle, state: State<'_, AppState>, id: String, enabled: bool) -> CmdResult<()> {
+    let mut s = state.lock();
+    if let Some(pm) = s.order_mut().iter_mut().find(|p| p.id == id) {
+        pm.enabled = enabled;
+    }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+/// Move a mod to `to` (0 = highest priority).
+#[tauri::command]
+pub fn move_mod(app: AppHandle, state: State<'_, AppState>, id: String, to: usize) -> CmdResult<()> {
+    let mut s = state.lock();
+    let list = s.order_mut();
+    let from = list.iter().position(|p| p.id == id).ok_or("mod not found")?;
+    let item = list.remove(from);
+    let to = to.min(list.len());
+    list.insert(to, item);
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+/// Revert the current profile to how it was last applied.
+#[tauri::command]
+pub fn cancel_changes(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let mut s = state.lock();
+    let profile = s.settings.current_profile.clone();
+    let Some(applied) = s.profiles.applied.get(&profile).cloned() else {
+        // Never applied: "cancel" means nothing enabled.
+        s.order_mut().iter_mut().for_each(|p| p.enabled = false);
+        s.save()?;
+        drop(s);
+        changed(&app);
+        return Ok(());
+    };
+    let mut list = applied;
+    for pm in s.order().clone() {
+        if !list.iter().any(|p| p.id == pm.id) {
+            list.push(ProfileMod { id: pm.id, enabled: false });
+        }
+    }
+    *s.order_mut() = list;
+    let ids: Vec<String> = s.library.iter().map(|m| m.id.clone()).collect();
+    let cur = s.settings.current_profile.clone();
+    s.profiles.sync(&ids, &cur);
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+// ---------- profiles ----------
+
+fn unique_name(p: &Profiles, base: &str) -> String {
+    if !p.profiles.contains_key(base) {
+        return base.to_string();
+    }
+    (2..).map(|i| format!("{base} {i}")).find(|n| !p.profiles.contains_key(n)).unwrap()
+}
+
+#[tauri::command]
+pub fn profile_select(app: AppHandle, state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    if !s.profiles.profiles.contains_key(&name) {
+        return Err(format!("no profile named {name}"));
+    }
+    s.settings.current_profile = name;
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn profile_create(app: AppHandle, state: State<'_, AppState>, name: String, copy_current: bool) -> CmdResult<String> {
+    let mut s = state.lock();
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Profile name can't be empty".into());
+    }
+    let name = unique_name(&s.profiles, name);
+    let list = s
+        .order()
+        .iter()
+        .map(|p| ProfileMod { id: p.id.clone(), enabled: copy_current && p.enabled })
+        .collect();
+    s.profiles.profiles.insert(name.clone(), list);
+    s.settings.current_profile = name.clone();
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(name)
+}
+
+#[tauri::command]
+pub fn profile_rename(app: AppHandle, state: State<'_, AppState>, old: String, new: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    let new = new.trim().to_string();
+    if new.is_empty() || s.profiles.profiles.contains_key(&new) {
+        return Err("That name is empty or already used".into());
+    }
+    let list = s.profiles.profiles.remove(&old).ok_or("profile not found")?;
+    s.profiles.profiles.insert(new.clone(), list);
+    if let Some(a) = s.profiles.applied.remove(&old) {
+        s.profiles.applied.insert(new.clone(), a);
+    }
+    if s.settings.current_profile == old {
+        s.settings.current_profile = new;
+    }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn profile_delete(app: AppHandle, state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    if s.profiles.profiles.len() <= 1 {
+        return Err("Can't delete the last profile".into());
+    }
+    s.profiles.profiles.remove(&name);
+    s.profiles.applied.remove(&name);
+    if s.settings.current_profile == name {
+        s.settings.current_profile = s.profiles.profiles.keys().next().cloned().unwrap_or(DEFAULT_PROFILE.into());
+    }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+// ---------- installing ----------
+
+#[derive(Serialize)]
+pub struct InstallPreview {
+    token: u64,
+    source: String,
+    options: Vec<String>,
+    meta: ModMeta,
+    preview: Option<String>,
+}
+
+fn image_data_url(path: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn prepare_install(app: AppHandle, path: String) -> CmdResult<InstallPreview> {
+    let src = PathBuf::from(&path);
+    let prepared = tauri::async_runtime::spawn_blocking(move || mods::prepare_install(&src))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))?;
+    let state = app.state::<AppState>();
+    let mut s = state.lock();
+    s.next_token += 1;
+    let token = s.next_token;
+    let preview = InstallPreview {
+        token,
+        source: prepared.source.display().to_string(),
+        options: prepared.candidates.iter().map(|c| c.label.clone()).collect(),
+        meta: prepared.meta.clone(),
+        preview: prepared.preview.as_deref().and_then(image_data_url),
+    };
+    s.prepared.insert(token, prepared);
+    Ok(preview)
+}
+
+#[tauri::command]
+pub async fn commit_install(app: AppHandle, token: u64, choice: usize, meta: ModMeta) -> CmdResult<String> {
+    let prepared = app.state::<AppState>().lock().prepared.remove(&token).ok_or("install expired; try again")?;
+    let name = meta.name.clone();
+    let id = tauri::async_runtime::spawn_blocking(move || mods::commit_install(&prepared, choice, meta))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("{e:#}"))?;
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        s.reload_library();
+        if let Some(pm) = s.order_mut().iter_mut().find(|p| p.id == id) {
+            pm.enabled = true;
+        }
+        s.save()?;
+    }
+    log(&app, Level::Success, format!("Installed {name}"));
+    changed(&app);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn cancel_install(state: State<'_, AppState>, token: u64) {
+    state.lock().prepared.remove(&token);
+}
+
+/// Install every mod folder inside `dir` (e.g. an emulator's mod folder), first option each.
+#[tauri::command]
+pub async fn import_folder(app: AppHandle, dir: String) -> CmdResult<usize> {
+    let dir = PathBuf::from(dir);
+    let entries: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("Can't read {}: {e}", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| (p.join("romfs").is_dir() || p.join("exefs").is_dir()) && !p.join(merger::MANIFEST_FILE).exists())
+        .collect();
+    if entries.is_empty() {
+        return Err(format!("No mod folders found in {}", dir.display()));
+    }
+    let app2 = app.clone();
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        let mut n = 0;
+        for p in entries {
+            match mods::prepare_install(&p).and_then(|prep| mods::commit_install(&prep, 0, prep.meta.clone())) {
+                Ok(_) => {
+                    n += 1;
+                    log(&app2, Level::Success, format!("Imported {}", p.display()));
+                }
+                Err(e) => log(&app2, Level::Error, format!("Couldn't import {}: {e:#}", p.display())),
+            }
+        }
+        n
+    })
+    .await
+    .map_err(err)?;
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        s.reload_library();
+        s.save()?;
+    }
+    changed(&app);
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn remove_mod(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.mod_by_id(&id).cloned().ok_or("mod not found")?;
+    mods::remove_mod(&m).map_err(|e| format!("{e:#}"))?;
+    s.reload_library();
+    let line = s.push_log(Level::Info, format!("Uninstalled {}", m.meta.name));
+    drop(s);
+    let _ = app.emit("log", line);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_meta(app: AppHandle, state: State<'_, AppState>, id: String, meta: ModMeta) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    // Keep fields the editor doesn't show.
+    let keep = (m.meta.preview.clone(), m.meta.source.clone(), m.meta.installed_at);
+    m.meta = meta;
+    (m.meta.preview, m.meta.source, m.meta.installed_at) = keep;
+    m.save_meta().map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_preview_image(app: AppHandle, state: State<'_, AppState>, id: String, path: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    if let Some(old) = m.preview_path() {
+        let _ = std::fs::remove_file(old);
+    }
+    let src = PathBuf::from(path);
+    let ext = src.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let name = format!("preview.{ext}");
+    std::fs::copy(&src, m.dir.join(&name)).map_err(err)?;
+    m.meta.preview = Some(name);
+    m.save_meta().map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+// ---------- conflicts ----------
+
+#[derive(Serialize)]
+pub struct ConflictRow {
+    kind: &'static str,
+    key: String,
+    winner: String,
+    losers: Vec<String>,
+}
+
+#[tauri::command]
+pub fn get_conflicts(state: State<'_, AppState>) -> Vec<ConflictRow> {
+    let s = state.lock();
+    let enabled = s.enabled_mods();
+    merger::find_conflicts(&enabled)
+        .into_iter()
+        .map(|c| ConflictRow {
+            kind: match c.kind {
+                ConflictKind::Asset => "asset",
+                ConflictKind::Rdb => "rdb",
+                ConflictKind::File => "file",
+            },
+            key: c.key,
+            winner: enabled[c.mods[0]].meta.name.clone(),
+            losers: c.mods[1..].iter().map(|&i| enabled[i].meta.name.clone()).collect(),
+        })
+        .collect()
+}
+
+// ---------- settings ----------
+
+#[derive(Deserialize)]
+pub struct SettingsPatch {
+    output_dir: Option<Option<PathBuf>>,
+    output_subfolder: Option<bool>,
+    merged_name: Option<String>,
+    dark_mode: Option<bool>,
+    accent: Option<String>,
+}
+
+#[tauri::command]
+pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPatch) -> CmdResult<()> {
+    let mut s = state.lock();
+    if let Some(v) = patch.output_dir {
+        s.settings.output_dir = v;
+    }
+    if let Some(v) = patch.output_subfolder {
+        s.settings.output_subfolder = v;
+    }
+    if let Some(v) = patch.merged_name {
+        let v = v.trim();
+        if v.is_empty() || v.contains(['/', '\\']) {
+            return Err("The merged mod name can't be empty or contain slashes".into());
+        }
+        s.settings.merged_name = v.to_string();
+    }
+    if let Some(v) = patch.dark_mode {
+        s.settings.dark_mode = v;
+    }
+    if let Some(v) = patch.accent {
+        s.settings.accent = v;
+    }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_romfs(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<String> {
+    let romfs = config::resolve_romfs(std::path::Path::new(&path))
+        .ok_or("That folder doesn't contain asset/CharacterEditor.rdb. Pick the dumped romfs folder.")?;
+    {
+        let mut s = state.lock();
+        s.settings.romfs = Some(romfs.clone());
+        s.index = None;
+        s.save()?;
+    }
+    start_index(app);
+    Ok(romfs.display().to_string())
+}
+
+#[tauri::command]
+pub fn reindex(app: AppHandle, state: State<'_, AppState>) {
+    state.lock().index = None;
+    index_thread(app, true);
+}
+
+pub fn start_index(app: AppHandle) {
+    index_thread(app, false);
+}
+
+fn index_thread(app: AppHandle, force: bool) {
+    let romfs = {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        if s.index_loading {
+            return;
+        }
+        let Some(r) = s.settings.romfs.clone() else { return };
+        s.index_loading = true;
+        s.index_error = None;
+        r
+    };
+    changed(&app);
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let result = GameIndex::load_or_build(&romfs, force, &mut |msg| log(&app2, Level::Info, msg));
+        {
+            let state = app.state::<AppState>();
+            let mut s = state.lock();
+            s.index_loading = false;
+            match result {
+                Ok(idx) => s.index = Some(idx),
+                Err(e) => s.index_error = Some(format!("{e:#}")),
+            }
+        }
+        changed(&app);
+    });
+}
+
+#[derive(Serialize)]
+pub struct Emulator {
+    name: String,
+    path: PathBuf,
+    subfolder: bool,
+    exists: bool,
+}
+
+#[tauri::command]
+pub fn detect_emulators() -> Vec<Emulator> {
+    config::detect_emulators()
+        .into_iter()
+        .map(|t| Emulator { exists: t.path.is_dir(), name: t.name, path: t.path, subfolder: t.subfolder })
+        .collect()
+}
+
+/// Dumped romfs folders in the usual emulator locations.
+#[tauri::command]
+pub fn detect_dumps() -> Vec<PathBuf> {
+    let Some(data) = dirs::data_dir() else { return Vec::new() };
+    ["citron", "eden", "yuzu", "suyu", "sudachi", "torzu"]
+        .iter()
+        .map(|emu| data.join(emu).join("dump").join(config::TITLE_ID).join("romfs"))
+        .filter(|p| config::resolve_romfs(p).is_some())
+        .collect()
+}
+
+// ---------- applying ----------
+
+#[derive(Clone, Serialize)]
+struct Progress {
+    fraction: f32,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct MergeDone {
+    ok: bool,
+    message: String,
+    warnings: usize,
+}
+
+#[tauri::command]
+pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let (romfs, output, mods, index, profile, order) = {
+        let mut s = state.lock();
+        if s.merging {
+            return Err("A merge is already running".into());
+        }
+        let romfs = s.settings.romfs.clone().ok_or("Set your game dump (romfs) folder in Settings first.")?;
+        let output = s.settings.merged_output().ok_or("Choose where to put the merged mod in Settings first.")?;
+        let mods: Vec<InstalledMod> = s.enabled_mods().into_iter().cloned().collect();
+        s.merging = true;
+        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone())
+    };
+    changed(&app);
+    std::thread::spawn(move || {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let app_log = app.clone();
+        let worker = std::thread::spawn(move || {
+            let index = match index {
+                Some(i) => Ok(i),
+                None => GameIndex::load_or_build(&romfs, false, &mut |m| log(&app_log, Level::Info, m)),
+            };
+            match index {
+                Ok(index) => merger::run(MergeJob { index, output, mods }, tx),
+                Err(e) => {
+                    let _ = tx.send(Event::Log(Level::Error, format!("{e:#}")));
+                    let _ = tx.send(Event::Done(Err(format!("{e:#}"))));
+                }
+            }
+        });
+        for ev in rx {
+            match ev {
+                Event::Log(level, text) => log(&app, level, text),
+                Event::Progress(fraction, message) => {
+                    let _ = app.emit("progress", Progress { fraction, message });
+                }
+                Event::Done(result) => {
+                    let done = match &result {
+                        Ok(s) => MergeDone {
+                            ok: true,
+                            message: format!("Applied: {} assets, {} RDB file(s), {} other file(s)", s.assets, s.rdbs, s.files),
+                            warnings: s.warnings,
+                        },
+                        Err(e) => MergeDone { ok: false, message: e.clone(), warnings: 0 },
+                    };
+                    {
+                        let state = app.state::<AppState>();
+                        let mut s = state.lock();
+                        s.merging = false;
+                        if result.is_ok() {
+                            s.profiles.applied.insert(profile.clone(), order.clone());
+                            let _ = s.profiles.save();
+                        }
+                    }
+                    let _ = app.emit("merge-done", done);
+                    changed(&app);
+                }
+            }
+        }
+        let _ = worker.join();
+        // In case the worker died without sending Done.
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        if s.merging {
+            s.merging = false;
+            drop(s);
+            changed(&app);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_output(app: AppHandle, state: State<'_, AppState>) -> CmdResult<usize> {
+    let out = state.lock().settings.merged_output().ok_or("No output folder set")?;
+    let n = merger::clear_output(&out).map_err(|e| format!("{e:#}"))?.unwrap_or(0);
+    {
+        let mut s = state.lock();
+        let p = s.settings.current_profile.clone();
+        s.profiles.applied.remove(&p);
+        let _ = s.profiles.save();
+    }
+    log(&app, Level::Info, format!("Removed the merged mod ({n} files)"));
+    changed(&app);
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn open_path(path: String) -> CmdResult<()> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err(format!("{} doesn't exist yet", p.display()));
+    }
+    tauri_plugin_opener::open_path(p, None::<&str>).map_err(err)
+}

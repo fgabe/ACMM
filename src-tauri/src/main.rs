@@ -1,0 +1,59 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod cli;
+mod commands;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(cli::run(&args));
+    }
+
+    // WebKitGTK's DMA-BUF renderer crashes on many Wayland + NVIDIA setups
+    // ("Error 71 (Protocol error) dispatching to Wayland display").
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: called before any other thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(commands::AppState::load())
+        .setup(|app| {
+            commands::start_index(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::get_log,
+            commands::get_mod_details,
+            commands::get_preview,
+            commands::set_enabled,
+            commands::move_mod,
+            commands::cancel_changes,
+            commands::profile_select,
+            commands::profile_create,
+            commands::profile_rename,
+            commands::profile_delete,
+            commands::prepare_install,
+            commands::commit_install,
+            commands::cancel_install,
+            commands::import_folder,
+            commands::remove_mod,
+            commands::update_meta,
+            commands::set_preview_image,
+            commands::get_conflicts,
+            commands::update_settings,
+            commands::set_romfs,
+            commands::reindex,
+            commands::detect_emulators,
+            commands::detect_dumps,
+            commands::apply,
+            commands::clear_output,
+            commands::open_path,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running AoC Mod Manager");
+}

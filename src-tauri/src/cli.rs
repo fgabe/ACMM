@@ -1,6 +1,6 @@
 //! Command-line mode, for scripting and for checking a dump without the GUI.
 
-use crate::core::{config, index::GameIndex, merger, mods, rdb};
+use aocmm_core::{config, index::GameIndex, merger, mods, rdb};
 
 const HELP: &str = "\
 AoC Mod Manager - mod merger for Hyrule Warriors: Age of Calamity
@@ -160,7 +160,7 @@ fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
     let (mut checked, mut mismatched) = (0, 0);
     if let Ok(rd) = std::fs::read_dir(asset.join("data")) {
         for f in rd.flatten() {
-            let Some(k) = crate::core::ktid::Ktid::from_file_name(&f.path()) else { continue };
+            let Some(k) = aocmm_core::ktid::Ktid::from_file_name(&f.path()) else { continue };
             let Some(entry) = by_ktid.get(&k) else { continue };
             let bytes = std::fs::read(f.path())?;
             let Ok(Some(raw)) = rdb::unwrap_idrk(&bytes) else {

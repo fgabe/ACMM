@@ -316,8 +316,8 @@ fn prepare_output(out: &Path, ctx: &mut Ctx) -> Result<()> {
     std::fs::create_dir_all(out)?;
 
     // Warn about loose mods that would load on top of the merged one.
-    if let Some(parent) = out.parent() {
-        if let Ok(rd) = std::fs::read_dir(parent) {
+    if let Some(parent) = out.parent()
+        && let Ok(rd) = std::fs::read_dir(parent) {
             let others: Vec<String> = rd
                 .flatten()
                 .filter(|e| e.path() != out && e.path().join("romfs/asset").is_dir())
@@ -331,7 +331,6 @@ fn prepare_output(out: &Path, ctx: &mut Ctx) -> Result<()> {
                 ));
             }
         }
-    }
     Ok(())
 }
 

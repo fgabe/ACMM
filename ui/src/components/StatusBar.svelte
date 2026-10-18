@@ -1,0 +1,53 @@
+<script lang="ts">
+  import { store } from '../lib/store.svelte';
+
+  const enabled = $derived(store.mods.filter((m) => m.enabled).length);
+</script>
+
+<footer>
+  {#if store.progress}
+    <span class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(store.progress.fraction * 100)}>
+      <span class="bar" style:width="{Math.round(store.progress.fraction * 100)}%"></span>
+    </span>
+    <span class="truncate">{store.progress.message}</span>
+  {:else}
+    <span>{enabled} of {store.mods.length} mods enabled</span>
+    <span class="truncate">Output: {store.snap?.merged_output ?? 'not set'}</span>
+  {/if}
+  <span class="right">
+    {#if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
+  </span>
+</footer>
+
+<style>
+  footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: 26px;
+    padding: 0 var(--space-3);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .right {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .progress {
+    position: relative;
+    width: 180px;
+    height: 8px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--on-accent) 25%, transparent);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--on-accent);
+    transition: width var(--ease);
+  }
+</style>

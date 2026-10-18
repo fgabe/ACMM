@@ -16,11 +16,10 @@ pub fn app_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("AOCMM_HOME") {
         return PathBuf::from(dir);
     }
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        if exe_dir.join("portable.txt").exists() {
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
+        && exe_dir.join("portable.txt").exists() {
             return exe_dir.join("aocmm-data");
         }
-    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_DIR_NAME)
@@ -47,6 +46,8 @@ pub struct Settings {
     pub merged_name: String,
     pub current_profile: String,
     pub dark_mode: bool,
+    /// Accent colour name used by the UI.
+    pub accent: String,
 }
 
 impl Default for Settings {
@@ -58,6 +59,7 @@ impl Default for Settings {
             merged_name: "000_AOC_MERGED_MODS".into(),
             current_profile: DEFAULT_PROFILE.into(),
             dark_mode: true,
+            accent: "malice".into(),
         }
     }
 }
@@ -99,6 +101,9 @@ pub struct ProfileMod {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Profiles {
     pub profiles: BTreeMap<String, Vec<ProfileMod>>,
+    /// What each profile looked like when it was last applied.
+    #[serde(default)]
+    pub applied: BTreeMap<String, Vec<ProfileMod>>,
 }
 
 impl Profiles {
@@ -116,9 +121,28 @@ impl Profiles {
         write_json(&Self::path(), self)
     }
 
+    /// How many mods differ between a profile and its last applied state.
+    pub fn pending(&self, profile: &str) -> usize {
+        let enabled = |list: &[ProfileMod]| list.iter().filter(|m| m.enabled).map(|m| m.id.clone()).collect::<Vec<_>>();
+        let now = self.profiles.get(profile).map(|l| enabled(l)).unwrap_or_default();
+        let Some(then) = self.applied.get(profile).map(|l| enabled(l)) else { return now.len() };
+        if now == then {
+            return 0;
+        }
+        let added = now.iter().filter(|id| !then.contains(id)).count();
+        let removed = then.iter().filter(|id| !now.contains(id)).count();
+        if added + removed > 0 {
+            return added + removed;
+        }
+        now.iter().zip(&then).filter(|(a, b)| a != b).count()
+    }
+
     /// Make sure every installed mod appears exactly once in every profile and
     /// drop mods that were deleted. New mods go on top, disabled in other profiles.
     pub fn sync(&mut self, installed: &[String], current: &str) {
+        for list in self.applied.values_mut() {
+            list.retain(|m| installed.contains(&m.id));
+        }
         for (name, list) in self.profiles.iter_mut() {
             list.retain(|m| installed.contains(&m.id));
             let mut seen = std::collections::HashSet::new();

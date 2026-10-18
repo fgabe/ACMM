@@ -1,0 +1,173 @@
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { api, type InstallPreview, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
+
+export type View = 'mods' | 'browse' | 'performance' | 'conflicts' | 'settings';
+export type Toast = { id: number; kind: 'ok' | 'warn' | 'error'; text: string };
+export type ConfirmRequest = { title: string; body: string; confirm: string; danger?: boolean; resolve: (ok: boolean) => void };
+export type PromptRequest = { title: string; label: string; value: string; confirm: string; resolve: (v: string | null) => void };
+
+function errorText(e: unknown): string {
+  return typeof e === 'string' ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}
+
+class Store {
+  snap = $state<Snapshot | null>(null);
+  log = $state<LogLine[]>([]);
+  progress = $state<Progress | null>(null);
+  view = $state<View>('mods');
+  selectedId = $state<string | null>(null);
+  toasts = $state<Toast[]>([]);
+  install = $state<InstallPreview | null>(null);
+  installBusy = $state(0);
+  confirmReq = $state<ConfirmRequest | null>(null);
+  promptReq = $state<PromptRequest | null>(null);
+  dragOver = $state(false);
+  bottomTab = $state<'log' | 'install' | 'deploy'>('log');
+  bottomOpen = $state(true);
+  private queue: string[] = [];
+  private toastId = 0;
+
+  get mods() {
+    return this.snap?.mods ?? [];
+  }
+
+  get selected() {
+    return this.mods.find((m) => m.id === this.selectedId) ?? null;
+  }
+
+  async init() {
+    await this.refresh();
+    this.log = await api.getLog();
+    const hash = location.hash.slice(1) as View;
+    if (['mods', 'browse', 'performance', 'conflicts', 'settings'].includes(hash)) this.view = hash;
+    if (!this.snap?.settings.romfs) this.view = 'settings';
+    this.selectedId = this.mods[0]?.id ?? null;
+
+    await listen('state-changed', () => this.refresh());
+    await listen<LogLine>('log', (e) => {
+      this.log.push(e.payload);
+      if (this.log.length > 3000) this.log.splice(0, 500);
+    });
+    await listen<Progress>('progress', (e) => (this.progress = e.payload));
+    await listen<MergeDone>('merge-done', (e) => {
+      this.progress = null;
+      if (e.payload.ok) {
+        this.toast(e.payload.warnings ? 'warn' : 'ok', e.payload.message + (e.payload.warnings ? ` · ${e.payload.warnings} warning(s), see Log` : ''));
+      } else {
+        this.toast('error', `Apply failed: ${e.payload.message}`);
+        this.bottomOpen = true;
+        this.bottomTab = 'log';
+      }
+    });
+    await getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === 'enter' || p.type === 'over') this.dragOver = true;
+      else if (p.type === 'leave') this.dragOver = false;
+      else if (p.type === 'drop') {
+        this.dragOver = false;
+        this.view = 'mods';
+        p.paths.forEach((path) => this.queueInstall(path));
+      }
+    });
+  }
+
+  async refresh() {
+    try {
+      this.snap = await api.getState();
+      document.documentElement.dataset.theme = this.snap.settings.dark_mode ? 'dark' : 'light';
+      document.documentElement.dataset.accent = this.snap.settings.accent || 'malice';
+      if (this.selectedId && !this.mods.some((m) => m.id === this.selectedId)) {
+        this.selectedId = this.mods[0]?.id ?? null;
+      }
+    } catch (e) {
+      this.toast('error', errorText(e));
+    }
+  }
+
+  /** Run a backend call, surfacing failures as a toast. */
+  async run<T>(fn: () => Promise<T>, success?: string): Promise<T | undefined> {
+    try {
+      const r = await fn();
+      if (success) this.toast('ok', success);
+      return r;
+    } catch (e) {
+      this.toast('error', errorText(e));
+      return undefined;
+    }
+  }
+
+  toast(kind: Toast['kind'], text: string) {
+    const id = ++this.toastId;
+    this.toasts.push({ id, kind, text });
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 8000 : 4500);
+  }
+
+  confirm(title: string, body: string, confirm = 'Confirm', danger = false): Promise<boolean> {
+    return new Promise((resolve) => (this.confirmReq = { title, body, confirm, danger, resolve }));
+  }
+
+  prompt(title: string, label: string, value = '', confirm = 'OK'): Promise<string | null> {
+    return new Promise((resolve) => (this.promptReq = { title, label, value, confirm, resolve }));
+  }
+
+  queueInstall(path: string) {
+    this.queue.push(path);
+    this.pump();
+  }
+
+  async pump() {
+    if (this.install || this.installBusy > 0) return;
+    const next = this.queue.shift();
+    if (!next) return;
+    this.installBusy++;
+    try {
+      this.install = await api.prepareInstall(next);
+    } catch (e) {
+      this.toast('error', errorText(e));
+    } finally {
+      this.installBusy--;
+    }
+    if (!this.install) this.pump();
+  }
+
+  async finishInstall(choice: number | null) {
+    const preview = this.install;
+    this.install = null;
+    if (!preview) return;
+    if (choice === null) {
+      await api.cancelInstall(preview.token);
+    } else {
+      this.installBusy++;
+      const id = await this.run(() => api.commitInstall(preview.token, choice, preview.meta));
+      this.installBusy--;
+      if (id) {
+        this.selectedId = id;
+        this.toast('ok', `Installed ${preview.meta.name}`);
+      }
+    }
+    this.pump();
+  }
+
+  get installing() {
+    return this.installBusy > 0 || this.queue.length > 0;
+  }
+
+  async apply() {
+    if (!this.snap?.settings.romfs) {
+      this.toast('error', 'Set your game files in Settings first.');
+      this.view = 'settings';
+      return;
+    }
+    if (!this.snap.merged_output) {
+      this.toast('error', 'Choose where the merged mod goes in Settings first.');
+      this.view = 'settings';
+      return;
+    }
+    this.progress = { fraction: 0, message: 'Starting' };
+    const ok = await this.run(() => api.apply());
+    if (ok === undefined) this.progress = null;
+  }
+}
+
+export const store = new Store();

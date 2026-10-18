@@ -1,7 +1,7 @@
 # AoC Mod Manager
 
 A mod manager and merger for **Hyrule Warriors: Age of Calamity** (Switch), in the spirit of TKMM/UKMM.
-It runs on Windows and Linux as a single executable.
+It runs on Windows and Linux (Tauri app, with a command-line mode in the same executable).
 
 Normally only one Age of Calamity mod that touches a given `.rdb` file can be active, because each mod ships its own
 patched `CharacterEditor.rdb`, `RRPreview.rdb` and so on, and the last one loaded wins. This tool rebuilds those
@@ -78,11 +78,17 @@ Put an empty `portable.txt` next to the executable to store everything in `aocmm
 ## Building
 
 ```
-cargo build --release
+npm install          # also installs ui/ dependencies
+npx tauri dev        # run with hot reload
+npx tauri build      # release binary + AppImage/.deb (Linux) or installer (Windows)
 ```
 
-Needs Rust 1.85 or newer. On Linux there are no GTK dependencies: file dialogs go through the XDG desktop portal.
-GitHub Actions builds Linux and Windows binaries on every push, and attaches them to a release when a `v*` tag is pushed.
+Needs Rust 1.85+, Node 20+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
+Debian/Ubuntu: `libwebkit2gtk-4.1-dev`). Windows uses the WebView2 runtime that ships with Windows 10/11.
+
+Layout: `crates/aocmm-core` (merging and library logic), `src-tauri` (desktop app and CLI),
+`ui` (Svelte 5 + TypeScript interface). GitHub Actions builds Linux and Windows packages on every push and
+attaches them to a release when a `v*` tag is pushed.
 
 ## Credits
 

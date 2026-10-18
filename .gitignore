@@ -2,3 +2,4 @@
 /aocmm-data
 *.zip
 *.7z
+node_modules

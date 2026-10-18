@@ -1,0 +1,656 @@
+<script lang="ts">
+  import { open } from '@tauri-apps/plugin-dialog';
+  import { api, humanSize, type ModDetails, type ModMeta } from '../lib/api';
+  import * as act from '../lib/actions';
+  import Icon from '../lib/Icon.svelte';
+  import { store } from '../lib/store.svelte';
+
+  let filter = $state('');
+  let detailTab = $state<'info' | 'options' | 'files'>('info');
+  let details = $state<ModDetails | null>(null);
+  let preview = $state<string | null>(null);
+  let editing = $state<ModMeta | null>(null);
+  let rows: HTMLTableRowElement[] = $state([]);
+  let drag = $state<{ id: string; from: number; to: number } | null>(null);
+
+  const snap = $derived(store.snap);
+  const visible = $derived(
+    store.mods.map((m, i) => ({ m, i })).filter(({ m }) => !filter || m.name.toLowerCase().includes(filter.toLowerCase())),
+  );
+  const sel = $derived(store.selected);
+
+  // Load details and the preview whenever the selection (or the mod) changes.
+  $effect(() => {
+    const id = store.selectedId;
+    void sel?.has_preview;
+    void sel?.assets;
+    editing = null;
+    details = null;
+    preview = null;
+    if (!id) return;
+    api.getModDetails(id).then((d) => store.selectedId === id && (details = d)).catch(() => {});
+    api.getPreview(id).then((p) => store.selectedId === id && (preview = p)).catch(() => {});
+  });
+
+  function toggle(id: string, enabled: boolean) {
+    store.run(() => api.setEnabled(id, enabled));
+  }
+
+  function move(id: string, to: number) {
+    store.run(() => api.moveMod(id, Math.max(0, to)));
+  }
+
+  function startDrag(e: PointerEvent, id: string, from: number) {
+    if (filter) return; // Reordering a filtered list would be confusing.
+    e.preventDefault();
+    store.selectedId = id;
+    drag = { id, from, to: from };
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!drag) return;
+    let to = rows.length;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]?.getBoundingClientRect();
+      if (r && e.clientY < r.top + r.height / 2) {
+        to = i;
+        break;
+      }
+    }
+    drag.to = to;
+  }
+
+  function onPointerUp() {
+    if (!drag) return;
+    const { id, from, to } = drag;
+    drag = null;
+    if (to !== from && to !== from + 1) move(id, to > from ? to - 1 : to);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (store.view !== 'mods' || !sel || (e.target as HTMLElement).closest('input, textarea, select')) return;
+    const pos = store.mods.findIndex((m) => m.id === sel.id);
+    if (e.altKey && e.key === 'ArrowUp') move(sel.id, pos - 1);
+    else if (e.altKey && e.key === 'ArrowDown') move(sel.id, pos + 1);
+    else if (e.key === 'ArrowUp' && pos > 0) store.selectedId = store.mods[pos - 1].id;
+    else if (e.key === 'ArrowDown' && pos < store.mods.length - 1) store.selectedId = store.mods[pos + 1].id;
+    else if (e.key === ' ') toggle(sel.id, !sel.enabled);
+    else if (e.key === 'Delete') act.removeMod(sel.id);
+    else return;
+    e.preventDefault();
+  }
+
+  async function saveEdit() {
+    if (!sel || !editing) return;
+    const meta = editing;
+    await store.run(() => api.updateMeta(sel.id, meta), 'Saved');
+    editing = null;
+  }
+
+  async function setImage() {
+    if (!sel) return;
+    const id = sel.id;
+    const img = await open({ title: 'Choose a preview image', filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    if (img) await store.run(() => api.setPreviewImage(id, img));
+  }
+
+  function status(m: (typeof store.mods)[number]) {
+    if (!m.enabled) return { text: 'Disabled', cls: 'muted' };
+    if (m.unknown > 0) return { text: `${m.unknown} unknown`, cls: 'bad' };
+    if (m.loses > 0) return { text: `Loses ${m.loses}`, cls: 'warn' };
+    if (m.wins > 0) return { text: `Wins ${m.wins}`, cls: 'accent' };
+    return { text: '—', cls: 'muted' };
+  }
+</script>
+
+<svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} onkeydown={onKey} />
+
+<div class="toolbar">
+  <label for="profile" class="muted small">Profile</label>
+  <select id="profile" class="field" value={snap?.settings.current_profile} onchange={(e) => store.run(() => api.profileSelect(e.currentTarget.value))}>
+    {#each snap?.profiles ?? [] as p (p)}<option value={p}>{p}</option>{/each}
+  </select>
+  <label for="filter" class="sr-only">Filter mods</label>
+  <div class="search">
+    <Icon name="search" size={15} />
+    <input id="filter" placeholder="Filter mods" bind:value={filter} />
+  </div>
+  <button class="btn" onclick={act.installArchives}><Icon name="plus" size={16} />Install…</button>
+  <button class="btn" onclick={act.installFolder}><Icon name="folder" size={16} />Folder…</button>
+
+  {#if snap?.merging}
+    <span class="state"><span class="spinner"></span>Applying…</span>
+  {:else if snap?.pending}
+    <div class="pending">
+      <span>{snap.pending} pending change{snap.pending === 1 ? '' : 's'}</span>
+      <button class="btn" onclick={() => store.run(api.cancelChanges)}>Cancel</button>
+      <button class="btn primary caps" onclick={() => store.apply()}><Icon name="play" size={13} />Apply</button>
+    </div>
+  {:else if snap?.output_has_merge}
+    <span class="state ok"><Icon name="check" size={15} stroke={2.4} />Up to date</span>
+  {/if}
+</div>
+
+<div class="split">
+  <section class="list" aria-label="Load order">
+    {#if store.mods.length === 0}
+      <div class="empty">
+        <h2>No mods yet</h2>
+        <p>Drop a .zip, .7z or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
+        <div class="row-btns">
+          <button class="btn primary" onclick={act.installArchives}><Icon name="plus" size={16} />Install mod</button>
+          <button class="btn" onclick={() => act.importFolder()}>Import folder…</button>
+        </div>
+      </div>
+    {:else if visible.length === 0}
+      <div class="empty"><h2>No match</h2><p>No installed mod matches “{filter}”.</p></div>
+    {:else}
+      <table>
+        <thead>
+          <tr>
+            <th class="c-grip"><span class="sr-only">Drag</span></th>
+            <th class="c-on">On</th>
+            <th class="c-pos">Priority</th>
+            <th>Name</th>
+            <th class="c-ver">Version</th>
+            <th class="c-cat">Category</th>
+            <th class="c-status">Conflicts</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each visible as { m, i }, k (m.id)}
+            {@const st = status(m)}
+            <tr
+              bind:this={rows[k]}
+              class:selected={store.selectedId === m.id}
+              class:off={!m.enabled}
+              class:drop-before={drag && drag.to === k && drag.from !== k && drag.from !== k - 1}
+              class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
+              class:dragging={drag?.id === m.id}
+              onclick={() => (store.selectedId = m.id)}
+            >
+              <td class="c-grip">
+                <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag to reorder (or Alt+↑/↓)">
+                  <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4" /><circle cx="7.5" cy="3" r="1.4" /><circle cx="2.5" cy="8" r="1.4" /><circle cx="7.5" cy="8" r="1.4" /><circle cx="2.5" cy="13" r="1.4" /><circle cx="7.5" cy="13" r="1.4" /></svg>
+                </span>
+              </td>
+              <td class="c-on">
+                <button
+                  class="check"
+                  class:on={m.enabled}
+                  aria-pressed={m.enabled}
+                  aria-label="{m.enabled ? 'Disable' : 'Enable'} {m.name}"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    toggle(m.id, !m.enabled);
+                  }}>{#if m.enabled}<Icon name="check" size={12} stroke={3.4} />{/if}</button
+                >
+              </td>
+              <td class="c-pos mono muted">{i + 1}</td>
+              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
+              <td class="c-ver mono soft truncate">{m.version || '—'}</td>
+              <td class="c-cat soft truncate">{m.category || '—'}</td>
+              <td class="c-status {st.cls}">{st.text}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  </section>
+
+  <aside class="details" aria-label="Mod details">
+    {#if !sel}
+      <div class="empty"><p>Select a mod to see its details.</p></div>
+    {:else}
+      <div class="tabs" role="tablist">
+        {#each [['info', 'Info'], ['options', 'Options'], ['files', 'Files']] as [id, label] (id)}
+          <button role="tab" aria-selected={detailTab === id} class:active={detailTab === id} onclick={() => (detailTab = id as typeof detailTab)}>{label}</button>
+        {/each}
+      </div>
+      <div class="pane">
+        {#if detailTab === 'info'}
+          {#if editing}
+            <div class="form">
+              <label for="e-name">Name</label><input id="e-name" class="field" bind:value={editing.name} />
+              <label for="e-ver">Version</label><input id="e-ver" class="field" bind:value={editing.version} />
+              <label for="e-auth">Author</label><input id="e-auth" class="field" bind:value={editing.author} />
+              <label for="e-cat">Category</label><input id="e-cat" class="field" bind:value={editing.category} />
+              <label for="e-url">Link</label><input id="e-url" class="field" bind:value={editing.url} />
+            </div>
+            <label for="e-desc" class="eyebrow">Description</label>
+            <textarea id="e-desc" class="field" rows="6" bind:value={editing.description}></textarea>
+            <div class="row-btns">
+              <button class="btn" onclick={() => (editing = null)}>Cancel</button>
+              <button class="btn primary" disabled={!editing.name.trim()} onclick={saveEdit}>Save</button>
+            </div>
+          {:else}
+            {#if preview}
+              <img class="preview" src={preview} alt="Preview for {sel.name}" />
+            {:else}
+              <button class="preview placeholder" onclick={setImage}><Icon name="image" size={22} />Add a preview image</button>
+            {/if}
+            <h2>{sel.name}</h2>
+            <dl>
+              <dt>Version</dt><dd>{sel.version || '—'}</dd>
+              <dt>Author</dt><dd class="truncate">{sel.author || '—'}</dd>
+              <dt>Category</dt><dd>{sel.category || '—'}</dd>
+              <dt>Size</dt><dd>{humanSize(sel.size)}</dd>
+              <dt>Assets</dt><dd>{sel.assets}</dd>
+              {#if sel.url}<dt>Link</dt><dd><a href={sel.url} onclick={(e) => { e.preventDefault(); act.openLink(sel.url); }}>Mod page</a></dd>{/if}
+            </dl>
+            {#if details && Object.keys(details.patches).length}
+              <div>
+                <div class="eyebrow">Patches</div>
+                {#each Object.entries(details.patches) as [rdb, n] (rdb)}<div class="soft">{rdb} · {n} asset{n === 1 ? '' : 's'}</div>{/each}
+              </div>
+            {/if}
+            {#if details?.unknown.length}
+              <div class="notice bad">
+                <strong>{details.unknown.length} asset(s) not in your game files</strong> will be skipped. Was the mod made for DLC or another game version?
+                <div class="mono">{details.unknown.slice(0, 12).join(', ')}{details.unknown.length > 12 ? ', …' : ''}</div>
+              </div>
+            {/if}
+            {#if sel.warnings.length}
+              <div class="notice warn">{#each sel.warnings as w, i (i)}<div>{w}</div>{/each}</div>
+            {/if}
+            {#if sel.description}<p class="desc">{sel.description}</p>{/if}
+          {/if}
+        {:else if detailTab === 'options'}
+          <div class="empty small-empty">
+            <p>This mod has no options.</p>
+            <p class="muted">Mods that ship several variants (like 720p / 1080p / 1440p) will let you switch between them here.</p>
+          </div>
+        {:else}
+          {#if !details}
+            <div class="state"><span class="spinner"></span>Loading…</div>
+          {:else if details.files.length === 0}
+            <p class="muted">This mod has no files.</p>
+          {:else}
+            <ul class="files mono">
+              {#each details.files.slice(0, 500) as f (f)}
+                <li class="truncate" title={f}>{f}{#if f.endsWith('.rdb')}<span class="muted"> · rebuilt, not copied</span>{/if}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+        <div class="spacer"></div>
+        {#if !editing}
+          <div class="actions">
+            <button class="btn" onclick={() => act.openFolder(details?.dir)}><Icon name="folder" size={15} />Open folder</button>
+            <button class="btn" onclick={() => (editing = { name: sel.name, version: sel.version, author: sel.author, category: sel.category, url: sel.url, description: sel.description })}><Icon name="edit" size={15} />Edit info</button>
+            <button class="btn" onclick={setImage}><Icon name="image" size={15} />Set image</button>
+            <button class="btn danger" onclick={() => act.removeMod(sel.id)}><Icon name="trash" size={15} />Uninstall</button>
+          </div>
+          <div class="order-btns" aria-label="Priority">
+            <button class="btn icon" title="Move to top" aria-label="Move to top" onclick={() => move(sel.id, 0)}><Icon name="top" size={16} /></button>
+            <button class="btn icon" title="Move up (Alt+↑)" aria-label="Move up" onclick={() => move(sel.id, store.mods.findIndex((m) => m.id === sel.id) - 1)}><Icon name="up" size={16} /></button>
+            <button class="btn icon" title="Move down (Alt+↓)" aria-label="Move down" onclick={() => move(sel.id, store.mods.findIndex((m) => m.id === sel.id) + 1)}><Icon name="down" size={16} /></button>
+            <button class="btn icon" title="Move to bottom" aria-label="Move to bottom" onclick={() => move(sel.id, store.mods.length)}><Icon name="bottom" size={16} /></button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </aside>
+</div>
+
+<style>
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .small {
+    font-size: 12px;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--field);
+    color: var(--muted);
+    width: 200px;
+  }
+  .search input {
+    border: 0;
+    background: transparent;
+    outline: none;
+    width: 100%;
+    color: var(--text);
+  }
+  .search:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .pending {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 3px 3px 3px var(--space-3);
+    border-radius: var(--radius);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    font-weight: 600;
+    color: var(--warn);
+  }
+  .pending .btn {
+    min-height: 28px;
+  }
+  .state {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .state.ok {
+    color: var(--ok);
+  }
+  .split {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .list {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    border-right: 1px solid var(--line);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 8px 6px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  td {
+    height: var(--row-h);
+    padding: 0 6px;
+    border-top: 1px solid var(--line);
+    transition: background var(--ease);
+  }
+  tbody tr {
+    cursor: default;
+  }
+  tbody tr:hover td {
+    background: var(--hover);
+  }
+  tbody tr.selected td {
+    background: var(--accent-soft);
+  }
+  tbody tr.selected td.c-name {
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  tbody tr.off td:not(.c-on):not(.c-grip) {
+    opacity: 0.5;
+  }
+  tbody tr.dragging td {
+    opacity: 0.4;
+  }
+  tbody tr.drop-before td {
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  tbody tr.drop-after td {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .c-grip {
+    width: 30px;
+    padding-left: var(--space-3);
+  }
+  .c-on {
+    width: 40px;
+  }
+  .c-pos {
+    width: 72px;
+  }
+  .c-ver {
+    width: 90px;
+  }
+  .c-cat {
+    width: 130px;
+  }
+  .c-status {
+    width: 120px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .c-name {
+    font-weight: 600;
+  }
+  td.c-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .name {
+    display: block;
+  }
+  .soft {
+    color: var(--text-soft);
+  }
+  .accent {
+    color: var(--accent);
+  }
+  .warn,
+  .warn-ico {
+    color: var(--warn);
+  }
+  .bad {
+    color: var(--danger);
+  }
+  .grip {
+    display: inline-flex;
+    padding: 4px 2px;
+    cursor: grab;
+    fill: var(--muted);
+    border-radius: var(--radius-sm);
+    touch-action: none;
+  }
+  .grip:hover {
+    fill: var(--text);
+  }
+  .grip.disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .check {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border: 1.5px solid var(--muted);
+    background: transparent;
+    color: var(--on-accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background var(--ease), border-color var(--ease);
+  }
+  .check.on {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .check:hover {
+    border-color: var(--accent);
+  }
+  .details {
+    flex: 0 0 340px;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    min-width: 0;
+  }
+  .tabs {
+    display: flex;
+    padding: 0 var(--space-2);
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    min-height: 38px;
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--ease), box-shadow var(--ease);
+  }
+  .tabs button:hover {
+    color: var(--text);
+  }
+  .tabs button.active {
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .pane {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: 14px;
+  }
+  .preview {
+    width: 100%;
+    height: 170px;
+    object-fit: cover;
+    border-radius: var(--radius);
+    flex-shrink: 0;
+  }
+  .preview.placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    border: 1px dashed var(--line);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .preview.placeholder:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 24px;
+    letter-spacing: 0.02em;
+    line-height: 1.15;
+    word-break: break-word;
+  }
+  dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 6px var(--space-3);
+    font-size: 13px;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  .desc {
+    margin: 0;
+    line-height: 1.5;
+    color: var(--text-soft);
+    white-space: pre-line;
+    user-select: text;
+  }
+  .notice {
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .notice.bad {
+    border: 1px solid var(--danger-line);
+    color: var(--danger);
+  }
+  .notice.warn {
+    border: 1px solid var(--warn-line);
+    color: var(--warn);
+  }
+  .notice .mono {
+    margin-top: 4px;
+    word-break: break-all;
+  }
+  .form {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    gap: var(--space-2) var(--space-3);
+    align-items: center;
+  }
+  .form label {
+    color: var(--muted);
+  }
+  .row-btns {
+    display: flex;
+    gap: var(--space-2);
+    justify-content: flex-end;
+  }
+  .empty .row-btns {
+    justify-content: center;
+    margin-top: var(--space-2);
+  }
+  .small-empty {
+    padding: var(--space-5) var(--space-2);
+  }
+  .files {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    line-height: 1.9;
+    color: var(--text-soft);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .order-btns {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .order-btns .btn {
+    flex: 1;
+  }
+  @media (max-width: 1050px) {
+    .c-cat,
+    .c-ver {
+      display: none;
+    }
+    .details {
+      flex-basis: 290px;
+    }
+  }
+</style>

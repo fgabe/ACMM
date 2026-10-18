@@ -53,13 +53,11 @@ impl GameIndex {
     pub fn load_or_build(romfs: &Path, force: bool, log: &mut dyn FnMut(String)) -> Result<Self> {
         let fingerprint = fingerprint(romfs)?;
         let cache = cache_dir().join("game_index.json");
-        if !force {
-            if let Ok(idx) = read_json::<GameIndex>(&cache) {
-                if idx.fingerprint == fingerprint {
+        if !force
+            && let Ok(idx) = read_json::<GameIndex>(&cache)
+                && idx.fingerprint == fingerprint {
                     return Ok(idx);
                 }
-            }
-        }
         log(format!("Indexing {} RDB files from the game dump (only needed once)…", fingerprint.files.len()));
 
         let asset = romfs.join("asset");

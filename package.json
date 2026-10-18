@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "name": "aoc-mod-manager",
+  "scripts": {
+    "postinstall": "npm --prefix ui ci",
+    "dev": "npm --prefix ui run dev",
+    "build": "npm --prefix ui run build",
+    "check": "npm --prefix ui run check",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.3"
+  }
+}
