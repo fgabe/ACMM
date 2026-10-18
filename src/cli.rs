@@ -1,0 +1,194 @@
+//! Command-line mode, for scripting and for checking a dump without the GUI.
+
+use crate::core::{config, index::GameIndex, merger, mods, rdb};
+
+const HELP: &str = "\
+AoC Mod Manager - mod merger for Hyrule Warriors: Age of Calamity
+
+Usage: aoc-mod-manager [COMMAND]
+
+Without a command the graphical interface starts.
+
+Commands:
+  list                         List installed mods in the current profile
+  install <zip|7z|folder>      Install a mod (first option if there are several)
+  merge [--profile NAME]       Merge enabled mods into the configured output folder
+  check-dump <romfs>           Verify every RDB in a game dump parses and re-saves identically
+  help                         Show this help
+";
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn AttachConsole(process_id: u32) -> i32;
+}
+
+pub fn run(args: &[String]) -> i32 {
+    // Release builds on Windows have no console of their own; borrow the parent's.
+    #[cfg(windows)]
+    unsafe {
+        AttachConsole(u32::MAX);
+    }
+    let result = match args[0].as_str() {
+        "list" => list(),
+        "install" => install(args.get(1)),
+        "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
+        "check-dump" => check_dump(args.get(1)),
+        "help" | "-h" | "--help" => {
+            print!("{HELP}");
+            Ok(())
+        }
+        other => Err(anyhow::anyhow!("unknown command '{other}'\n\n{HELP}")),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            1
+        }
+    }
+}
+
+fn library_in_profile(settings: &config::Settings, profile: &str) -> anyhow::Result<Vec<(mods::InstalledMod, bool)>> {
+    let mut library = mods::load_library();
+    let mut profiles = config::Profiles::load();
+    let ids: Vec<String> = library.iter().map(|m| m.id.clone()).collect();
+    profiles.sync(&ids, &settings.current_profile);
+    let order = profiles
+        .profiles
+        .get(profile)
+        .ok_or_else(|| anyhow::anyhow!("no profile named '{profile}'"))?
+        .clone();
+    let mut out = Vec::new();
+    for pm in order {
+        if let Some(pos) = library.iter().position(|m| m.id == pm.id) {
+            out.push((library.swap_remove(pos), pm.enabled));
+        }
+    }
+    Ok(out)
+}
+
+fn list() -> anyhow::Result<()> {
+    let settings = config::Settings::load();
+    println!("Profile: {}  (top = highest priority)", settings.current_profile);
+    for (i, (m, enabled)) in library_in_profile(&settings, &settings.current_profile)?.iter().enumerate() {
+        println!(
+            "{:>3}. [{}] {}  ({} assets, {} files)",
+            i + 1,
+            if *enabled { "x" } else { " " },
+            m.meta.name,
+            m.contents.data.len(),
+            m.contents.files.len() + m.contents.rdbs.len()
+        );
+    }
+    Ok(())
+}
+
+fn install(path: Option<&String>) -> anyhow::Result<()> {
+    let path = path.ok_or_else(|| anyhow::anyhow!("install needs a path"))?;
+    let prepared = mods::prepare_install(std::path::Path::new(path))?;
+    if prepared.candidates.len() > 1 {
+        println!("Found {} options, installing the first one:", prepared.candidates.len());
+        for c in &prepared.candidates {
+            println!("  - {}", c.label);
+        }
+    }
+    let id = mods::commit_install(&prepared, 0, prepared.meta.clone())?;
+    println!("Installed '{}' as {id}", prepared.meta.name);
+    Ok(())
+}
+
+fn merge(profile: Option<&String>) -> anyhow::Result<()> {
+    let settings = config::Settings::load();
+    let romfs = settings.romfs.clone().ok_or_else(|| anyhow::anyhow!("set the game dump folder in the GUI first"))?;
+    let output = settings.merged_output().ok_or_else(|| anyhow::anyhow!("set the output folder in the GUI first"))?;
+    let profile = profile.cloned().unwrap_or(settings.current_profile.clone());
+    let mods: Vec<_> = library_in_profile(&settings, &profile)?.into_iter().filter(|(_, e)| *e).map(|(m, _)| m).collect();
+    let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
+
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let job = merger::MergeJob { index, output, mods };
+    let handle = std::thread::spawn(move || merger::run(job, tx));
+    let mut ok = false;
+    for ev in rx {
+        match ev {
+            merger::Event::Log(level, msg) => match level {
+                merger::Level::Warn => eprintln!("warning: {msg}"),
+                merger::Level::Error => eprintln!("error: {msg}"),
+                _ => println!("{msg}"),
+            },
+            merger::Event::Progress(..) => {}
+            merger::Event::Done(r) => ok = r.is_ok(),
+        }
+    }
+    let _ = handle.join();
+    if ok { Ok(()) } else { Err(anyhow::anyhow!("merge failed")) }
+}
+
+fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
+    let path = path.ok_or_else(|| anyhow::anyhow!("check-dump needs the romfs path"))?;
+    let romfs = config::resolve_romfs(std::path::Path::new(path))
+        .ok_or_else(|| anyhow::anyhow!("{path} doesn't look like an Age of Calamity romfs (no asset/CharacterEditor.rdb)"))?;
+    let asset = romfs.join("asset");
+    let mut failures = 0;
+    let mut by_ktid = std::collections::HashMap::new();
+    let mut names: Vec<_> = std::fs::read_dir(&asset)?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.to_lowercase().ends_with(".rdb"))
+        .collect();
+    names.sort();
+    for name in &names {
+        let bytes = std::fs::read(asset.join(name))?;
+        match rdb::Rdb::parse(&bytes) {
+            Ok(r) => {
+                let same = r.to_bytes() == bytes;
+                let ext = r.entries.iter().filter(|e| e.is_external()).count();
+                println!("{name:<28} {:>6} entries ({ext} external)  round-trip: {}", r.entries.len(), if same { "OK" } else { "DIFFERENT" });
+                failures += usize::from(!same);
+                for e in r.entries {
+                    by_ktid.insert(e.file_ktid, e);
+                }
+            }
+            Err(e) => {
+                println!("{name:<28} FAILED: {e:#}");
+                failures += 1;
+            }
+        }
+    }
+
+    // The game's own external files must equal what we would generate from their entries.
+    let (mut checked, mut mismatched) = (0, 0);
+    if let Ok(rd) = std::fs::read_dir(asset.join("data")) {
+        for f in rd.flatten() {
+            let Some(k) = crate::core::ktid::Ktid::from_file_name(&f.path()) else { continue };
+            let Some(entry) = by_ktid.get(&k) else { continue };
+            let bytes = std::fs::read(f.path())?;
+            let Ok(Some(raw)) = rdb::unwrap_idrk(&bytes) else {
+                mismatched += 1;
+                continue;
+            };
+            let mut e = entry.clone();
+            e.make_external(raw.len() as u64);
+            checked += 1;
+            if e.build_idrk_file(raw) != bytes || &e != entry {
+                mismatched += 1;
+                if mismatched <= 3 {
+                    let built = e.build_idrk_file(raw);
+                    let at = built.iter().zip(&bytes).position(|(a, b)| a != b);
+                    println!(
+                        "external file {k} differs from what the merger would write (entry same: {}, first diff at {at:x?}, len {} vs {})",
+                        &e == entry,
+                        built.len(),
+                        bytes.len()
+                    );
+                }
+            }
+        }
+    }
+    println!("External files rebuilt identically: {}/{}", checked - mismatched.min(checked), checked);
+    if failures > 0 || mismatched > 0 {
+        anyhow::bail!("{failures} RDB problem(s), {mismatched} external file mismatch(es)");
+    }
+    println!("Dump looks good.");
+    Ok(())
+}

@@ -1,0 +1,223 @@
+//! Settings, profiles and on-disk locations.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const TITLE_ID: &str = "01002B00111A2000";
+pub const APP_DIR_NAME: &str = "aoc-mod-manager";
+pub const DEFAULT_PROFILE: &str = "Default";
+
+/// Root folder for all app data. A `portable.txt` next to the executable makes the
+/// app keep everything in `<exe dir>/aocmm-data` instead (handy on Windows), and
+/// `AOCMM_HOME` overrides both.
+pub fn app_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("AOCMM_HOME") {
+        return PathBuf::from(dir);
+    }
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        if exe_dir.join("portable.txt").exists() {
+            return exe_dir.join("aocmm-data");
+        }
+    }
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DIR_NAME)
+}
+
+pub fn mods_dir() -> PathBuf {
+    app_dir().join("mods")
+}
+
+pub fn cache_dir() -> PathBuf {
+    app_dir().join("cache")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Folder of the game dump that contains `asset/` (the `romfs` folder).
+    pub romfs: Option<PathBuf>,
+    /// Where the merged mod is written, e.g. `.../load/01002B00111A2000`.
+    pub output_dir: Option<PathBuf>,
+    /// Write into `<output_dir>/<merged_name>` (emulators) instead of directly
+    /// into `output_dir` (Atmosphere `contents/<title id>` on a real Switch).
+    pub output_subfolder: bool,
+    pub merged_name: String,
+    pub current_profile: String,
+    pub dark_mode: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            romfs: None,
+            output_dir: None,
+            output_subfolder: true,
+            merged_name: "000_AOC_MERGED_MODS".into(),
+            current_profile: DEFAULT_PROFILE.into(),
+            dark_mode: true,
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> PathBuf {
+        app_dir().join("settings.json")
+    }
+
+    pub fn load() -> Self {
+        read_json(&Self::path()).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        write_json(&Self::path(), self)
+    }
+
+    /// The folder the merged mod's `romfs/` and `exefs/` go into.
+    pub fn merged_output(&self) -> Option<PathBuf> {
+        let dir = self.output_dir.as_ref()?;
+        Some(if self.output_subfolder { dir.join(&self.merged_name) } else { dir.clone() })
+    }
+}
+
+/// Accepts either the `romfs` folder itself or a folder containing it.
+pub fn resolve_romfs(path: &Path) -> Option<PathBuf> {
+    [path.to_path_buf(), path.join("romfs")]
+        .into_iter()
+        .find(|p| p.join("asset").join("CharacterEditor.rdb").is_file())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProfileMod {
+    pub id: String,
+    pub enabled: bool,
+}
+
+/// Mod order per profile. Index 0 is the highest priority.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Profiles {
+    pub profiles: BTreeMap<String, Vec<ProfileMod>>,
+}
+
+impl Profiles {
+    fn path() -> PathBuf {
+        app_dir().join("profiles.json")
+    }
+
+    pub fn load() -> Self {
+        let mut p: Self = read_json(&Self::path()).unwrap_or_default();
+        p.profiles.entry(DEFAULT_PROFILE.into()).or_default();
+        p
+    }
+
+    pub fn save(&self) -> Result<()> {
+        write_json(&Self::path(), self)
+    }
+
+    /// Make sure every installed mod appears exactly once in every profile and
+    /// drop mods that were deleted. New mods go on top, disabled in other profiles.
+    pub fn sync(&mut self, installed: &[String], current: &str) {
+        for (name, list) in self.profiles.iter_mut() {
+            list.retain(|m| installed.contains(&m.id));
+            let mut seen = std::collections::HashSet::new();
+            list.retain(|m| seen.insert(m.id.clone()));
+            for id in installed {
+                if !list.iter().any(|m| &m.id == id) {
+                    list.insert(0, ProfileMod { id: id.clone(), enabled: name == current });
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EmulatorTarget {
+    pub name: String,
+    pub path: PathBuf,
+    /// Atmosphere loads `romfs/` straight from the title folder; emulators want a subfolder per mod.
+    pub subfolder: bool,
+}
+
+/// Emulator mod folders for Age of Calamity that look present on this machine.
+pub fn detect_emulators() -> Vec<EmulatorTarget> {
+    let mut found = Vec::new();
+    let yuzu_likes = ["yuzu", "suyu", "sudachi", "torzu", "eden", "citron"];
+    let lower_id = TITLE_ID.to_lowercase();
+
+    let mut bases: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(data) = dirs::data_dir() {
+        for emu in yuzu_likes {
+            bases.push((emu.into(), data.join(emu)));
+            // Windows builds sometimes use a capitalised folder.
+            bases.push((emu.into(), data.join(capitalize(emu))));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        for (emu, app_id) in [
+            ("yuzu", "org.yuzu_emu.yuzu"),
+            ("suyu", "org.suyu_emu.suyu"),
+            ("eden", "dev.eden_emu.eden"),
+            ("citron", "org.citron_emu.citron"),
+        ] {
+            bases.push((format!("{emu} (Flatpak)"), home.join(".var/app").join(app_id).join("data").join(emu)));
+        }
+    }
+    for (name, base) in bases {
+        if base.is_dir() {
+            let path = base.join("load").join(TITLE_ID);
+            let key = path.to_string_lossy().to_lowercase();
+            if !found.iter().any(|t: &EmulatorTarget| t.path.to_string_lossy().to_lowercase() == key) {
+                found.push(EmulatorTarget { name: pretty(&name), path, subfolder: true });
+            }
+        }
+    }
+
+    let mut ryujinx_bases = Vec::new();
+    if let Some(cfg) = dirs::config_dir() {
+        ryujinx_bases.push(("Ryujinx".to_string(), cfg.join("Ryujinx")));
+    }
+    if let Some(home) = dirs::home_dir() {
+        ryujinx_bases.push((
+            "Ryujinx (Flatpak)".to_string(),
+            home.join(".var/app/io.github.ryubing.Ryujinx/config/Ryujinx"),
+        ));
+        ryujinx_bases.push(("Ryujinx (Flatpak)".to_string(), home.join(".var/app/org.ryujinx.Ryujinx/config/Ryujinx")));
+    }
+    for (name, base) in ryujinx_bases {
+        if base.is_dir() {
+            found.push(EmulatorTarget {
+                name,
+                path: base.join("mods").join("contents").join(&lower_id),
+                subfolder: true,
+            });
+        }
+    }
+    found
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn pretty(name: &str) -> String {
+    let (base, rest) = name.split_once(' ').map_or((name, ""), |(a, b)| (a, b));
+    let base = capitalize(&base.to_lowercase());
+    if rest.is_empty() { base } else { format!("{base} {rest}") }
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+}

@@ -1,0 +1,92 @@
+# AoC Mod Manager
+
+A mod manager and merger for **Hyrule Warriors: Age of Calamity** (Switch), in the spirit of TKMM/UKMM.
+It runs on Windows and Linux as a single executable.
+
+Normally only one Age of Calamity mod that touches a given `.rdb` file can be active, because each mod ships its own
+patched `CharacterEditor.rdb`, `RRPreview.rdb` and so on, and the last one loaded wins. This tool rebuilds those
+RDB files from **your own game dump** and merges every enabled mod into one mod folder that the game or emulator loads.
+
+## Features
+
+- Install mods from `.zip`, `.7z` or folders, or drag and drop them onto the window
+- Detects mods with several options (`Option A/romfs`, `Option B/romfs`, …) and lets you pick one
+- Imports mods already sitting in your emulator's mod folder
+- Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
+- Profiles (separate load orders and enabled sets)
+- Conflicts view showing which mod wins each overlapping asset or file
+- Per-mod details: which RDBs it patches, assets missing from your dump, preview image and editable info
+- One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
+  or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
+- Safe output: only files written by the last merge are ever removed (tracked in `.aocmm-manifest.json`)
+- Command-line mode for scripting
+
+## Setup
+
+1. **Dump the RomFS** of your own copy of the game, with the latest update installed.
+   - Citron / Eden / yuzu forks: right-click the game → *Dump RomFS*
+   - Ryujinx: right-click → *Extract Data* → *RomFS*
+2. Start AoC Mod Manager. In **Settings**, choose the dumped `romfs` folder (the one containing
+   `asset/CharacterEditor.rdb`). Common emulator dump locations are detected automatically.
+3. Under **Output**, click your emulator (or pick a folder / SD card).
+4. Install mods, order them, then click **▶ Apply mods**.
+5. Disable or remove the individual mods in your emulator's own mod list, so only the merged mod
+   (`000_AOC_MERGED_MODS` by default) is active.
+
+Run **Apply** again whenever you change mods or their order.
+
+## How merging works
+
+Age of Calamity looks up every asset by its KTID in the `.rdb` databases in `romfs/asset`. An asset can live inside the
+packed `.rdb.bin` files, or as an *external* file `romfs/asset/data/0x<ktid>.file`, which is an `IDRK` header followed
+by the raw data.
+
+For each enabled mod, from highest to lowest priority:
+
+| Mod content | What happens |
+|---|---|
+| `romfs/asset/data/0x????????.file` (raw, or already `IDRK`-wrapped) | The highest-priority version is re-wrapped with a header built from **your dump's** RDB entry, including the payload CRC32. That entry is switched to external/uncompressed in every RDB that lists the KTID. |
+| `romfs/asset/*.rdb` | Not copied. The RDB is rebuilt from your dump, and only entries the mod **adds** (new KTIDs) are carried over, so mods made for older game versions don't break anything. |
+| `romfs/asset/X.rdb.bin*` | That mod's `X.rdb` is used as the base for `X`, since its offsets point into the new `.bin`. |
+| Anything else in `romfs/` or `exefs/` | Copied as-is; the highest-priority mod wins. |
+
+The writer reproduces the game's own external files byte for byte. `aoc-mod-manager check-dump <romfs>` verifies
+this against your dump.
+
+Assets from DLC packs that aren't in your dump are reported as *unknown* and skipped.
+
+## Command line
+
+```
+aoc-mod-manager                      # start the GUI
+aoc-mod-manager list                 # list mods in the current profile
+aoc-mod-manager install <zip|7z|dir> # install a mod
+aoc-mod-manager merge [--profile P]  # merge with the settings saved by the GUI
+aoc-mod-manager check-dump <romfs>   # verify the RDB reader/writer against your dump
+```
+
+## Data location
+
+Installed mods, profiles and settings are stored in:
+
+- Linux: `~/.local/share/aoc-mod-manager`
+- Windows: `%APPDATA%\aoc-mod-manager`
+
+Put an empty `portable.txt` next to the executable to store everything in `aocmm-data/` beside it instead.
+`AOCMM_HOME` overrides both.
+
+## Building
+
+```
+cargo build --release
+```
+
+Needs Rust 1.85 or newer. On Linux there are no GTK dependencies: file dialogs go through the XDG desktop portal.
+GitHub Actions builds Linux and Windows binaries on every push, and attaches them to a release when a `v*` tag is pushed.
+
+## Credits
+
+- [SolidLink95](https://github.com/SolidLink95/rdb_tool) for the original Age of Calamity mods merger, and for the
+  [AoC datamining](https://github.com/SolidLink95/Age_of_Calamity_Datamining) work
+- [Raytwo](https://github.com/Raytwo/rdb_tool) for rdb_tool, the RDB format and the KTID hash
+- TKMM / UKMM for the interface ideas
