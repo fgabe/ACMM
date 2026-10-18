@@ -2,7 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { api, type DownloadProgress, type InstallPreview, type InstallTarget, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
 
-export type View = 'mods' | 'browse' | 'performance' | 'conflicts' | 'settings';
+export type View = 'mods' | 'browse' | 'performance' | 'settings';
 export type Toast = { id: number; kind: 'ok' | 'warn' | 'error'; text: string };
 export type ConfirmRequest = { title: string; body: string; confirm: string; danger?: boolean; resolve: (ok: boolean) => void };
 export type PromptRequest = { title: string; label: string; value: string; confirm: string; resolve: (v: string | null) => void };
@@ -30,6 +30,7 @@ class Store {
   gbVersion = $state(0);
   /** GameBanana mod to show when the Browse view opens. */
   browseFocus = $state<number | null>(null);
+  conflictsOpen = $state(false);
   private queue: string[] = [];
   private toastId = 0;
 
@@ -45,7 +46,7 @@ class Store {
     await this.refresh();
     this.log = await api.getLog();
     const hash = location.hash.slice(1) as View;
-    if (['mods', 'browse', 'performance', 'conflicts', 'settings'].includes(hash)) this.view = hash;
+    if (['mods', 'browse', 'performance', 'settings'].includes(hash)) this.view = hash;
     if (!this.snap?.settings.romfs) this.view = 'settings';
     this.selectedId = this.mods[0]?.id ?? null;
 

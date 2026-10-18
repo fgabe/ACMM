@@ -6,10 +6,8 @@
     { view: 'mods', label: 'Mods', icon: 'mods' },
     { view: 'browse', label: 'Browse GameBanana', icon: 'browse' },
     { view: 'performance', label: 'Performance', icon: 'performance' },
-    { view: 'conflicts', label: 'Conflicts', icon: 'conflicts' },
     { view: 'settings', label: 'Settings', icon: 'settings' },
   ];
-  const conflictCount = $derived(store.mods.filter((m) => m.enabled && m.loses > 0).length);
 </script>
 
 <nav aria-label="Main">
@@ -22,9 +20,6 @@
       onclick={() => (store.view = it.view)}
     >
       <Icon name={it.icon} size={20} />
-      {#if it.view === 'conflicts' && conflictCount > 0}
-        <span class="badge">{conflictCount}</span>
-      {/if}
     </button>
   {/each}
 </nav>
@@ -41,7 +36,6 @@
     border-right: 1px solid var(--line);
   }
   button {
-    position: relative;
     width: 44px;
     height: 44px;
     border: 0;
@@ -62,19 +56,5 @@
     background: var(--hover);
     color: var(--accent);
     box-shadow: inset 3px 0 0 var(--accent);
-  }
-  .badge {
-    position: absolute;
-    top: 6px;
-    right: 5px;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 8px;
-    background: var(--warn);
-    color: #1a1200;
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 16px;
   }
 </style>

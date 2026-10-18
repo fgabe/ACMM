@@ -1,5 +1,6 @@
 <script lang="ts">
   import BottomPanel from './components/BottomPanel.svelte';
+  import ConflictsDialog from './components/ConflictsDialog.svelte';
   import Dialogs from './components/Dialogs.svelte';
   import MenuBar from './components/MenuBar.svelte';
   import Rail from './components/Rail.svelte';
@@ -7,7 +8,6 @@
   import Toasts from './components/Toasts.svelte';
   import { store } from './lib/store.svelte';
   import ComingSoon from './views/ComingSoon.svelte';
-  import ConflictsView from './views/ConflictsView.svelte';
   import BrowseView from './views/BrowseView.svelte';
   import ModsView from './views/ModsView.svelte';
   import SettingsView from './views/SettingsView.svelte';
@@ -35,8 +35,6 @@
       <main>
         {#if store.view === 'mods'}
           <ModsView />
-        {:else if store.view === 'conflicts'}
-          <ConflictsView />
         {:else if store.view === 'settings'}
           <SettingsView />
         {:else if store.view === 'browse'}
@@ -55,6 +53,7 @@
   {#if store.installing && !store.install}
     <div class="busy" role="status"><span class="spinner"></span>{store.download ? `Downloading ${store.download.file}… ${Math.round((store.download.received / Math.max(store.download.total, 1)) * 100)}%` : 'Preparing mod…'}</div>
   {/if}
+  {#if store.conflictsOpen}<ConflictsDialog />{/if}
   <Dialogs />
   <Toasts />
 {/if}

@@ -254,7 +254,18 @@
               <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
               <td class="c-ver mono soft truncate">{m.version || '—'}</td>
               <td class="c-cat soft truncate">{m.category || '—'}</td>
-              <td class="c-status {st.cls}">{st.text}</td>
+              <td class="c-status {st.cls}">
+                {#if m.enabled && (m.wins || m.loses)}
+                  <button
+                    class="status-btn"
+                    title="Show conflicts"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      store.conflictsOpen = true;
+                    }}>{st.text}</button
+                  >
+                {:else}{st.text}{/if}
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -711,6 +722,16 @@
   }
   .small-empty {
     padding: var(--space-5) var(--space-2);
+  }
+  .status-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
   .badge-upd,
   .badge-opt {
