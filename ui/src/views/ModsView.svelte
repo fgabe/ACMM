@@ -110,9 +110,14 @@
     menu = { x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 240), id };
   }
 
+  // Run the action before closing: its `m` is a {@const} derived from `menu`, so it
+  // can't be read once the menu is gone.
   function menuAction(fn: () => void) {
-    menu = null;
-    fn();
+    try {
+      fn();
+    } finally {
+      menu = null;
+    }
   }
 
   async function removeOption(index: number, label: string) {
