@@ -783,23 +783,6 @@ struct DownloadProgress {
     total: u64,
 }
 
-/// Turn GameBanana's HTML description into plain text for the mod's info.
-fn html_to_text(html: &str) -> String {
-    let with_breaks = html.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n").replace("</p>", "\n").replace("</li>", "\n");
-    let mut out = String::new();
-    let mut in_tag = false;
-    for ch in with_breaks.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    let out = out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
-    out.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().chars().take(4000).collect()
-}
-
 #[tauri::command]
 pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<InstallPreview> {
     if acmm_core::perf::SOURCE_MODS.contains(&mod_id) {
@@ -807,45 +790,136 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
     }
     let app2 = app.clone();
     let (prepared, ctx) = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<(PreparedInstall, GbContext)> {
-        let page = gb::mod_page(mod_id)?;
-        let file = page.files.iter().find(|f| f.id == file_id).ok_or_else(|| anyhow::anyhow!("that file is no longer on the mod page"))?;
-        let dir = config::cache_dir().join("downloads").join(file.id.to_string());
-        std::fs::create_dir_all(&dir)?;
-        let safe_name: String = file.name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
-        let dest = dir.join(safe_name);
-        if !dest.is_file() {
-            let mut last = 0u64;
-            gb::download(file, &dest, &mut |received, total| {
-                if received - last > 256 * 1024 || received == total {
-                    last = received;
-                    let _ = app2.emit("download-progress", DownloadProgress { file: file.name.clone(), received, total });
-                }
-            })?;
-        }
-        let mut prepared = mods::prepare_install(&dest)?;
-        prepared.meta.name = page.summary.name.clone();
-        prepared.meta.author = page.summary.author.clone();
-        prepared.meta.version = page.summary.version.clone();
-        prepared.meta.url = page.summary.url.clone();
-        prepared.meta.source = format!("GameBanana · {}", file.name);
-        let text = html_to_text(&page.html);
-        if !text.is_empty() {
-            prepared.meta.description = text;
-        }
-        prepared.meta.category = acmm_core::category::guess(&prepared.meta.name, &prepared.meta.description, None);
-        if let Some(img) = page.images.first() {
-            let img_path = dir.join("preview.jpg");
-            if img_path.is_file() || gb::download_image(&img.large, &img_path).is_ok() {
-                prepared.preview = Some(img_path);
-            }
-        }
-        Ok((prepared, GbContext { mod_id, file_id, modified: page.summary.modified }))
+        let (prepared, modified) = gb::prepare_install(mod_id, file_id, &mut |file, received, total| {
+            let _ = app2.emit("download-progress", DownloadProgress { file: file.to_string(), received, total });
+        })?;
+        Ok((prepared, GbContext { mod_id, file_id, modified }))
     })
     .await
     .map_err(err)?
     .map_err(|e| format!("{e:#}"))?;
     let _ = app.emit("download-progress", ());
     Ok(register_pending(&app, prepared, Some(ctx)))
+}
+
+// ---------- sharing profiles ----------
+
+#[derive(Serialize)]
+pub struct ExportedProfile {
+    json: String,
+    text: String,
+}
+
+fn current_shared(s: &Inner, include_perf: bool) -> acmm_core::share::SharedProfile {
+    acmm_core::share::export(
+        &s.settings.current_profile,
+        s.order(),
+        &s.library,
+        s.settings.game_source.as_ref().and_then(|g| g.version.clone()),
+        include_perf.then(|| s.settings.perf.clone()),
+    )
+}
+
+#[tauri::command]
+pub fn export_profile(state: State<'_, AppState>, include_perf: bool) -> ExportedProfile {
+    let p = current_shared(&state.lock(), include_perf);
+    ExportedProfile { json: p.to_json(), text: p.to_text() }
+}
+
+#[tauri::command]
+pub fn export_profile_file(state: State<'_, AppState>, path: PathBuf, include_perf: bool) -> CmdResult<()> {
+    let p = current_shared(&state.lock(), include_perf);
+    std::fs::write(&path, p.to_json()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
+/// `source` is pasted text or a path to a .acmm file.
+fn read_shared(source: &str) -> CmdResult<acmm_core::share::SharedProfile> {
+    let path = PathBuf::from(source.trim());
+    let text = if source.len() < 4096 && path.is_file() { std::fs::read_to_string(&path).map_err(err)? } else { source.to_string() };
+    acmm_core::share::SharedProfile::parse(&text).map_err(|e| format!("{e:#}"))
+}
+
+#[derive(Serialize)]
+pub struct ImportPreview {
+    name: String,
+    game_version: Option<String>,
+    has_perf: bool,
+    mods: Vec<acmm_core::share::PlannedMod>,
+}
+
+#[tauri::command]
+pub fn import_preview(state: State<'_, AppState>, source: String) -> CmdResult<ImportPreview> {
+    let p = read_shared(&source)?;
+    let s = state.lock();
+    Ok(ImportPreview { mods: acmm_core::share::plan(&p, &s.library), name: p.name, game_version: p.game_version, has_perf: p.perf.is_some() })
+}
+
+/// Download what's missing, then create a profile with the shared order and switch to it.
+#[tauri::command]
+pub async fn import_profile(app: AppHandle, source: String, name: String, apply_perf: bool) -> CmdResult<String> {
+    use acmm_core::share::{plan, Plan};
+    let shared = read_shared(&source)?;
+    let planned = plan(&shared, &app.state::<AppState>().lock().library);
+    let app2 = app.clone();
+    let shared2 = shared.clone();
+    // Download first, without holding the state lock.
+    let ids: Vec<Option<String>> = tauri::async_runtime::spawn_blocking(move || {
+        planned
+            .iter()
+            .zip(&shared2.mods)
+            .map(|(pm, sm)| match &pm.plan {
+                Plan::Installed { id } => Some(id.clone()),
+                Plan::Download { .. } => match acmm_core::share::download_mod(sm, &mut |file, received, total| {
+                    let _ = app2.emit("download-progress", DownloadProgress { file: file.to_string(), received, total });
+                }) {
+                    Ok(id) => {
+                        log(&app2, Level::Success, format!("Downloaded {}", sm.name));
+                        Some(id)
+                    }
+                    Err(e) => {
+                        log(&app2, Level::Error, format!("Couldn't download {}: {e:#}", sm.name));
+                        None
+                    }
+                },
+                Plan::Missing => {
+                    log(&app2, Level::Warn, format!("{} isn't on GameBanana; left out", sm.name));
+                    None
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(err)?;
+    let _ = app.emit("download-progress", ());
+
+    let state = app.state::<AppState>();
+    let mut s = state.lock();
+    s.reload_library();
+    let base = if name.trim().is_empty() { shared.name.clone() } else { name.trim().to_string() };
+    let profile = unique_name(&s.profiles, &base);
+    // Shared mods in their order, then the rest of the library switched off.
+    let mut list: Vec<ProfileMod> = Vec::new();
+    for (id, sm) in ids.iter().zip(&shared.mods) {
+        if let Some(id) = id
+            && !list.iter().any(|p| &p.id == id) {
+                list.push(ProfileMod { id: id.clone(), enabled: sm.enabled });
+            }
+    }
+    for m in &s.library {
+        if !list.iter().any(|p| p.id == m.id) {
+            list.push(ProfileMod { id: m.id.clone(), enabled: false });
+        }
+    }
+    s.profiles.profiles.insert(profile.clone(), list);
+    s.settings.current_profile = profile.clone();
+    if apply_perf
+        && let Some(perf) = shared.perf.clone() {
+            s.settings.perf = perf;
+        }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(profile)
 }
 
 // ---------- pre-apply check ----------

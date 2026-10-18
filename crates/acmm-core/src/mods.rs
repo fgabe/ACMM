@@ -437,12 +437,17 @@ fn copy_candidate(c: &Candidate, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether a file name is a loose game asset: `0x1234abcd.file`, or the `1234abcd.g1t`
+/// style that extraction tools produce (8 hex digits, then the real extension).
+fn is_asset_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let hex = stem.strip_prefix("0x").or_else(|| stem.strip_prefix("0X")).unwrap_or(stem);
+    hex.len() == 8 && hex.chars().all(|c| c.is_ascii_hexdigit()) && (stem.len() == 10 || name.contains('.'))
+}
+
 fn has_asset_files(dir: &Path) -> bool {
     std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .any(|e| e.path().is_file() && e.file_name().to_string_lossy().to_lowercase().starts_with("0x"))
-        })
+        .map(|rd| rd.flatten().any(|e| e.path().is_file() && is_asset_name(&e.file_name().to_string_lossy())))
         .unwrap_or(false)
 }
 
@@ -491,7 +496,13 @@ fn find_candidates(root: &Path) -> Vec<Candidate> {
             continue;
         }
         if has_asset_files(dir) {
-            out.push(Candidate { label: label(dir), romfs: None, exefs: None, cheats: None, loose_data: Some(dir.to_path_buf()) });
+            // `Mod Name/data/…`: the mod is named after the folder holding `data`.
+            let named = if dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("data")) && dir != root {
+                dir.parent().unwrap_or(dir)
+            } else {
+                dir
+            };
+            out.push(Candidate { label: label(named), romfs: None, exefs: None, cheats: None, loose_data: Some(dir.to_path_buf()) });
             walker.skip_current_dir();
         }
     }
@@ -611,10 +622,15 @@ mod tests {
         std::fs::create_dir_all(tmp.join("Other/asset")).unwrap();
         std::fs::create_dir_all(tmp.join("Loose")).unwrap();
         std::fs::write(tmp.join("Loose/0x00000001.file"), b"x").unwrap();
+        std::fs::create_dir_all(tmp.join("Hollow_Terrako/data")).unwrap();
+        std::fs::write(tmp.join("Hollow_Terrako/data/8d932507.g1m"), b"x").unwrap();
         let c = find_candidates(&tmp);
         let labels: Vec<_> = c.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"Mod/Option A") && labels.contains(&"Mod/Option B"));
         assert!(labels.contains(&"Other") && labels.contains(&"Loose"));
+        assert!(labels.contains(&"Hollow_Terrako"), "hex-named assets in data/ are found: {labels:?}");
+        assert!(is_asset_name("8d932507.g1m") && is_asset_name("0x8d932507.file") && is_asset_name("0x8d932507"));
+        assert!(!is_asset_name("readme.txt") && !is_asset_name("12345678") && !is_asset_name("deadbeefcafe.g1t"));
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

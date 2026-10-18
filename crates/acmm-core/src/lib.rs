@@ -11,3 +11,4 @@ pub mod mods;
 pub mod nx;
 pub mod perf;
 pub mod rdb;
+pub mod share;

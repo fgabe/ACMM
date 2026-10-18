@@ -27,7 +27,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 - Browse Age of Calamity mods on GameBanana in the app: screenshots, descriptions, one-click install
   (MD5-checked downloads) and update notifications
-- Install mods from `.zip`, `.7z` or folders, or drag and drop them onto the window
+- Install mods from `.zip`, `.7z` or folders, or drag and drop them onto the window. Recognises every
+  layout used on GameBanana: `romfs/…`, `data/0x….file` and extracted `data/<hex>.g1t`-style assets
 - Mod options: downloads with several variants (720p / 1080p / 1440p…) install as one mod whose active
   option you can switch, and GameBanana updates replace the matching option in place
 - Imports mods already sitting in your emulator's mod folder
@@ -37,7 +38,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Executable patches (`exefs/*.pchtxt`) from several mods are combined per executable instead of
   overwriting each other; clashing writes are reported
 - Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
-- Profiles (separate load orders and enabled sets)
+- Profiles (separate load orders and enabled sets), shareable as a `.acmm` file or a line of text:
+  importing reuses installed mods and downloads the GameBanana ones you don't have
 - Conflicts view showing which mod wins each overlapping asset or file
 - Pre-apply check: assets not in your game version, missing DLC, executable patches for another build,
   packed data without its RDB, and other mods your emulator would load next to the merged one

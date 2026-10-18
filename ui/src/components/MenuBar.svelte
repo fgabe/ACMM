@@ -27,6 +27,9 @@
       { label: 'Duplicate profile…', run: () => act.newProfile(true) },
       { label: 'Rename profile…', run: act.renameProfile },
       { label: 'Delete profile', run: act.deleteProfile, disabled: (snap?.profiles.length ?? 0) < 2 },
+      'sep',
+      { label: 'Share profile…', run: () => (store.shareMode = 'export'), disabled: !store.mods.length },
+      { label: 'Import profile…', run: () => (store.shareMode = 'import') },
     ],
     Tools: [
       { label: 'Apply mods', run: () => store.apply(), disabled: snap?.merging },

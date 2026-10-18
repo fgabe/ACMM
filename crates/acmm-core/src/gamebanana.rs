@@ -333,6 +333,64 @@ pub fn download_image(url: &str, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Download a mod file (cached) and prepare it for installing, with the mod's name,
+/// author, version, link, description, category and first screenshot filled in.
+/// `progress(file name, received, total)` reports the download. Also returns the page's
+/// last-modified time, for update checks.
+pub fn prepare_install(mod_id: u64, file_id: u64, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<(super::mods::PreparedInstall, i64)> {
+    let page = mod_page(mod_id)?;
+    let file = page.files.iter().find(|f| f.id == file_id).context("that file is no longer on the mod page")?;
+    let dir = super::config::cache_dir().join("downloads").join(file.id.to_string());
+    std::fs::create_dir_all(&dir)?;
+    let safe_name: String = file.name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+    let dest = dir.join(safe_name);
+    if !dest.is_file() {
+        let mut last = 0u64;
+        download(file, &dest, &mut |received, total| {
+            if received - last > 256 * 1024 || received == total {
+                last = received;
+                progress(&file.name, received, total);
+            }
+        })?;
+    }
+    let mut prepared = super::mods::prepare_install(&dest)?;
+    let meta = &mut prepared.meta;
+    meta.name = page.summary.name.clone();
+    meta.author = page.summary.author.clone();
+    meta.version = page.summary.version.clone();
+    meta.url = page.summary.url.clone();
+    meta.source = format!("GameBanana · {}", file.name);
+    let text = html_to_text(&page.html);
+    if !text.is_empty() {
+        meta.description = text;
+    }
+    meta.category = super::category::guess(&meta.name, &meta.description, None);
+    if let Some(img) = page.images.first() {
+        let img_path = dir.join("preview.jpg");
+        if img_path.is_file() || download_image(&img.large, &img_path).is_ok() {
+            prepared.preview = Some(img_path);
+        }
+    }
+    Ok((prepared, page.summary.modified))
+}
+
+/// GameBanana's HTML description as plain text for the mod's info.
+pub fn html_to_text(html: &str) -> String {
+    let with_breaks = html.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n").replace("</p>", "\n").replace("</li>", "\n");
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in with_breaks.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
+    out.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().chars().take(4000).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

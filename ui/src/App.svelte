@@ -4,6 +4,7 @@
   import AboutDialog from './components/AboutDialog.svelte';
   import CheckDialog from './components/CheckDialog.svelte';
   import ExtractDialog from './components/ExtractDialog.svelte';
+  import ShareDialog from './components/ShareDialog.svelte';
   import Dialogs from './components/Dialogs.svelte';
   import MenuBar from './components/MenuBar.svelte';
   import Rail from './components/Rail.svelte';
@@ -61,6 +62,7 @@
   {#if store.extractOpen}<ExtractDialog />{/if}
   {#if store.check}<CheckDialog />{/if}
   {#if store.aboutOpen}<AboutDialog />{/if}
+  {#if store.shareMode}<ShareDialog />{/if}
   <datalist id="cat-list">{#each CATEGORIES as c (c)}<option value={c}></option>{/each}</datalist>
   <Dialogs />
   <Toasts />

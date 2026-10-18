@@ -1,0 +1,211 @@
+//! Share a profile as a small `.acmm` file (or text): the load order, which mods are on,
+//! where each came from on GameBanana and which variant is chosen, and optionally the
+//! Performance panel settings. Importing reuses installed mods and downloads the rest.
+
+use anyhow::{bail, ensure, Context, Result};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+
+use super::config::ProfileMod;
+use super::mods::{InstallTarget, InstalledMod};
+use super::perf::PerfSettings;
+
+const FORMAT: u32 = 1;
+const TEXT_PREFIX: &str = "ACMM1:";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedProfile {
+    pub format: u32,
+    pub name: String,
+    pub game_version: Option<String>,
+    pub perf: Option<PerfSettings>,
+    /// Highest priority first.
+    pub mods: Vec<SharedMod>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedMod {
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub gamebanana: Option<SharedGb>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedGb {
+    pub mod_id: u64,
+    /// GameBanana files installed as this mod's options, in order.
+    pub files: Vec<u64>,
+    /// The option that's switched on.
+    pub active_file: Option<u64>,
+}
+
+pub fn export(name: &str, order: &[ProfileMod], library: &[InstalledMod], game_version: Option<String>, perf: Option<PerfSettings>) -> SharedProfile {
+    let mods = order
+        .iter()
+        .filter_map(|pm| library.iter().find(|m| m.id == pm.id).map(|m| (pm, m)))
+        .map(|(pm, m)| SharedMod {
+            name: m.meta.name.clone(),
+            version: m.meta.version.clone(),
+            enabled: pm.enabled,
+            gamebanana: m.meta.gamebanana.as_ref().map(|g| SharedGb {
+                mod_id: g.mod_id,
+                files: m.meta.options.iter().filter_map(|o| o.gb_file).collect(),
+                active_file: m.meta.options.get(m.meta.active_option).and_then(|o| o.gb_file),
+            }),
+        })
+        .collect();
+    SharedProfile { format: FORMAT, name: name.to_string(), game_version, perf, mods }
+}
+
+impl SharedProfile {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    /// One line to paste in a chat.
+    pub fn to_text(&self) -> String {
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        format!("{TEXT_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
+    }
+
+    /// Accepts the file's JSON or the pasted text form.
+    pub fn parse(input: &str) -> Result<Self> {
+        let input = input.trim();
+        let p: SharedProfile = if let Some(b64) = input.strip_prefix(TEXT_PREFIX) {
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(b64.trim())
+                .context("the shared text is incomplete; copy all of it")?;
+            serde_json::from_slice(&bytes)?
+        } else if input.starts_with('{') {
+            serde_json::from_str(input).context("not a valid ACMM profile file")?
+        } else {
+            bail!("that isn't an ACMM profile (it should start with {TEXT_PREFIX} or be a .acmm file)");
+        };
+        ensure!(p.format == FORMAT, "this profile was made by a newer ACMM; update the app to import it");
+        Ok(p)
+    }
+}
+
+/// What importing a shared mod will do.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Plan {
+    /// Already in the library.
+    Installed { id: String },
+    /// Will be downloaded from GameBanana.
+    Download { mod_id: u64, files: Vec<u64> },
+    /// A local mod nobody can fetch; it's left out.
+    Missing,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlannedMod {
+    pub name: String,
+    pub enabled: bool,
+    pub plan: Plan,
+}
+
+/// Match each shared mod to the library: by GameBanana page first, then by name.
+pub fn plan(p: &SharedProfile, library: &[InstalledMod]) -> Vec<PlannedMod> {
+    p.mods
+        .iter()
+        .map(|sm| {
+            let by_gb = sm
+                .gamebanana
+                .as_ref()
+                .and_then(|g| library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == g.mod_id)));
+            let by_name = || library.iter().find(|m| m.meta.name.eq_ignore_ascii_case(&sm.name));
+            let plan = match (by_gb.or_else(by_name), &sm.gamebanana) {
+                (Some(m), _) => Plan::Installed { id: m.id.clone() },
+                (None, Some(g)) if !g.files.is_empty() => Plan::Download { mod_id: g.mod_id, files: g.files.clone() },
+                _ => Plan::Missing,
+            };
+            PlannedMod { name: sm.name.clone(), enabled: sm.enabled, plan }
+        })
+        .collect()
+}
+
+/// Download a shared GameBanana mod with all its options; returns the new mod's id.
+pub fn download_mod(sm: &SharedMod, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String> {
+    let g = sm.gamebanana.as_ref().context("not a GameBanana mod")?;
+    let mut id: Option<String> = None;
+    for &file in &g.files {
+        let (prepared, modified) = super::gamebanana::prepare_install(g.mod_id, file, progress)?;
+        let mut meta = prepared.meta.clone();
+        meta.gamebanana = Some(super::mods::GbLink { mod_id: g.mod_id, modified });
+        let target = match &id {
+            None => InstallTarget::New,
+            Some(existing) => InstallTarget::AddOption { id: existing.clone() },
+        };
+        id = Some(super::mods::commit_install(&prepared, &[0], meta, target, Some(file))?);
+    }
+    let id = id.context("the shared mod lists no files")?;
+    // Switch to the option the sharer had on.
+    if let Some(active) = g.active_file
+        && let Some(mut m) = super::mods::load_library().into_iter().find(|m| m.id == id)
+            && let Some(i) = m.meta.options.iter().position(|o| o.gb_file == Some(active)) {
+                m.set_active_option(i)?;
+            }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> SharedProfile {
+        SharedProfile {
+            format: FORMAT,
+            name: "Main".into(),
+            game_version: Some("1.3.0".into()),
+            perf: None,
+            mods: vec![
+                SharedMod { name: "Impa - Uchiha Armor".into(), version: String::new(), enabled: true, gamebanana: Some(SharedGb { mod_id: 548628, files: vec![1], active_file: Some(1) }) },
+                SharedMod { name: "My local edit".into(), version: String::new(), enabled: false, gamebanana: None },
+            ],
+        }
+    }
+
+    #[test]
+    fn text_and_json_round_trip() {
+        let p = sample();
+        let back = SharedProfile::parse(&p.to_text()).unwrap();
+        assert_eq!(back.mods.len(), 2);
+        assert_eq!(back.mods[0].gamebanana.as_ref().unwrap().mod_id, 548628);
+        assert_eq!(SharedProfile::parse(&p.to_json()).unwrap().name, "Main");
+        assert!(SharedProfile::parse("hello").is_err());
+        assert!(SharedProfile::parse(&p.to_text()[..20]).is_err());
+    }
+
+    /// Downloads from GameBanana: `cargo test -p acmm-core -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_import_downloads_with_options() {
+        let page = crate::gamebanana::mod_page(547943).unwrap(); // Hollow Terrako
+        let files: Vec<u64> = page.files.iter().map(|f| f.id).collect();
+        let shared = SharedMod {
+            name: page.summary.name.clone(),
+            version: String::new(),
+            enabled: true,
+            gamebanana: Some(SharedGb { mod_id: 547943, files: files.clone(), active_file: files.last().copied() }),
+        };
+        let id = download_mod(&shared, &mut |_, _, _| {}).unwrap();
+        let m = crate::mods::load_library().into_iter().find(|m| m.id == id).unwrap();
+        assert_eq!(m.meta.gamebanana.as_ref().unwrap().mod_id, 547943);
+        assert_eq!(m.meta.options.len(), files.len());
+        assert_eq!(m.meta.options[m.meta.active_option].gb_file, files.last().copied());
+        assert!(!m.contents.data.is_empty(), "the mod's assets were installed");
+        eprintln!("installed {} with {} option(s), category {}", m.meta.name, files.len(), m.meta.category);
+        crate::mods::remove_mod(&m).unwrap();
+    }
+
+    #[test]
+    fn plans_downloads_and_missing() {
+        let plan = plan(&sample(), &[]);
+        assert!(matches!(plan[0].plan, Plan::Download { mod_id: 548628, .. }));
+        assert!(matches!(plan[1].plan, Plan::Missing));
+    }
+}

@@ -126,6 +126,8 @@ export type Fix =
   | { kind: 'game_banana'; gb_id: number }
   | { kind: 'import_and_disable'; dir: string; folders: string[] };
 export type Issue = { severity: 'info' | 'warning' | 'error'; mod_id: string | null; mod_name: string | null; title: string; detail: string; fixes: Fix[] };
+export type PlannedMod = { name: string; enabled: boolean; plan: { kind: 'installed'; id: string } | { kind: 'download'; mod_id: number; files: number[] } | { kind: 'missing' } };
+export type ImportPreview = { name: string; game_version: string | null; has_perf: boolean; mods: PlannedMod[] };
 export type ExtractReport = { written: string[]; errors: [string, string][]; test_mod: string | null };
 export type DownloadProgress = { file: string; received: number; total: number } | null;
 export type LogLine = { level: 'info' | 'warn' | 'error' | 'success'; text: string };
@@ -172,6 +174,10 @@ export const api = {
   extractAssets: (ktids: string[], dest: string | null, testMod: boolean) => invoke<ExtractReport>('extract_assets', { ktids, dest, testMod }),
   modAssetIds: (id: string) => invoke<string[]>('mod_asset_ids', { id }),
   checkMods: () => invoke<Issue[]>('check_mods'),
+  exportProfile: (includePerf: boolean) => invoke<{ json: string; text: string }>('export_profile', { includePerf }),
+  exportProfileFile: (path: string, includePerf: boolean) => invoke<void>('export_profile_file', { path, includePerf }),
+  importPreview: (source: string) => invoke<ImportPreview>('import_preview', { source }),
+  importProfile: (source: string, name: string, applyPerf: boolean) => invoke<string>('import_profile', { source, name, applyPerf }),
   importAndDisable: (dir: string, folders: string[]) => invoke<string>('import_and_disable', { dir, folders }),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
