@@ -926,11 +926,66 @@ pub fn set_romfs(app: AppHandle, state: State<'_, AppState>, path: String) -> Cm
     {
         let mut s = state.lock();
         s.settings.romfs = Some(romfs.clone());
+        s.settings.game_source = None;
         s.index = None;
         s.save()?;
     }
     start_index(app);
     Ok(romfs.display().to_string())
+}
+
+#[derive(Serialize)]
+pub struct GameFileHints {
+    files: Vec<PathBuf>,
+    keys: Vec<PathBuf>,
+}
+
+#[tauri::command]
+pub async fn detect_game_files() -> GameFileHints {
+    tauri::async_runtime::spawn_blocking(|| GameFileHints { files: aocmm_core::nx::find_game_files(), keys: aocmm_core::nx::find_prod_keys() })
+        .await
+        .unwrap_or(GameFileHints { files: vec![], keys: vec![] })
+}
+
+/// Use .xci/.nsp files as the game source: extract the RDBs into the cache and index them.
+#[tauri::command]
+pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) -> CmdResult<aocmm_core::nx::GameSource> {
+    if files.is_empty() {
+        return Err("Pick at least one .xci or .nsp file.".into());
+    }
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        if s.index_loading {
+            return Err("Still reading the game files; try again in a moment.".into());
+        }
+        s.index_loading = true;
+        s.index = None;
+    }
+    changed(&app);
+    let app2 = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        aocmm_core::nx::GameSource::extract(files, keys, &mut |m| log(&app2, Level::Info, m))
+    })
+    .await
+    .map_err(err)?;
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        s.index_loading = false;
+        match &result {
+            Ok(src) => {
+                s.settings.romfs = Some(aocmm_core::nx::GameSource::romfs_dir());
+                s.settings.game_source = Some(src.clone());
+                s.save()?;
+            }
+            Err(e) => s.index_error = Some(format!("{e:#}")),
+        }
+    }
+    let src = result.map_err(|e| format!("{e:#}"))?;
+    log(&app, Level::Success, format!("Read game version {} from {} file(s)", src.version.as_deref().unwrap_or("?"), src.files.len()));
+    index_thread(app, true);
+    Ok(src)
 }
 
 #[tauri::command]
@@ -958,6 +1013,20 @@ fn index_thread(app: AppHandle, force: bool) {
     changed(&app);
     std::thread::spawn(move || {
         let app2 = app.clone();
+        // Game read from .xci/.nsp: re-extract if those files changed (e.g. a new update).
+        let source = app.state::<AppState>().lock().settings.game_source.clone();
+        if let Some(src) = source.filter(|s| s.is_stale()) {
+            log(&app2, Level::Info, "Your game files changed; reading them again…");
+            match aocmm_core::nx::GameSource::extract(src.files.clone(), src.keys.clone(), &mut |m| log(&app2, Level::Info, m)) {
+                Ok(fresh) => {
+                    let state = app.state::<AppState>();
+                    let mut s = state.lock();
+                    s.settings.game_source = Some(fresh);
+                    let _ = s.settings.save();
+                }
+                Err(e) => log(&app2, Level::Error, format!("Couldn't read the game files again: {e:#}")),
+            }
+        }
         let result = GameIndex::load_or_build(&romfs, force, &mut |msg| log(&app2, Level::Info, msg));
         {
             let state = app.state::<AppState>();

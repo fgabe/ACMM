@@ -10,7 +10,13 @@ export type Settings = {
   accent: string;
   perf: PerfSettings;
   applied_perf: PerfSettings | null;
+  game_source: GameSource | null;
 };
+
+export type GameSource = { files: string[]; keys: string; version: string | null; build_id: string | null };
+
+/** Executable build the Performance panel's patches are made for (game 1.3.0). */
+export const PERF_BUILD = 'C3CF52BF2B05D7310884971B50BCCCB8974577BC';
 
 export type PerfSettings = {
   enabled: boolean;
@@ -151,6 +157,8 @@ export const api = {
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
   setPerf: (perf: PerfSettings) => invoke<void>('set_perf', { perf }),
+  detectGameFiles: () => invoke<{ files: string[]; keys: string[] }>('detect_game_files'),
+  setGameFiles: (files: string[], keys: string) => invoke<GameSource>('set_game_files', { files, keys }),
   reindex: () => invoke<void>('reindex'),
   detectEmulators: () => invoke<Emulator[]>('detect_emulators'),
   detectDumps: () => invoke<string[]>('detect_dumps'),

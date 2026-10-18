@@ -9,6 +9,10 @@
   let emulators = $state<Emulator[]>([]);
   let dumps = $state<string[]>([]);
   let mergedName = $state('');
+  let hints = $state<{ files: string[]; keys: string[] }>({ files: [], keys: [] });
+  let keysPath = $state('');
+  let mode = $state<'files' | 'dump' | null>(null);
+  let reading = $state(false);
 
   const snap = $derived(store.snap);
   const s = $derived(snap?.settings);
@@ -16,7 +20,38 @@
   $effect(() => {
     api.detectEmulators().then((e) => (emulators = e));
     api.detectDumps().then((d) => (dumps = d));
+    api.detectGameFiles().then((h) => {
+      hints = h;
+      if (!keysPath) keysPath = h.keys[0] ?? '';
+    });
   });
+  $effect(() => {
+    if (mode === null && s) mode = s.romfs && !s.game_source ? 'dump' : 'files';
+    if (s?.game_source && !keysPath) keysPath = s.game_source.keys;
+  });
+
+  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+  async function useFiles(files: string[]) {
+    if (!keysPath) {
+      store.toast('error', 'Choose your prod.keys file first.');
+      return;
+    }
+    reading = true;
+    const src = await store.run(() => api.setGameFiles(files, keysPath));
+    reading = false;
+    if (src) store.toast('ok', `Read game version ${src.version ?? '?'} from your files`);
+  }
+
+  async function pickFiles() {
+    const picked = await open({ title: 'Choose your game files (base game, update, DLC)', multiple: true, filters: [{ name: 'Switch games', extensions: ['xci', 'nsp'] }] });
+    if (picked?.length) await useFiles(picked);
+  }
+
+  async function pickKeys() {
+    const k = await open({ title: 'Choose prod.keys', filters: [{ name: 'Keys', extensions: ['keys'] }] });
+    if (k) keysPath = k;
+  }
   $effect(() => {
     if (s) mergedName = s.merged_name;
   });
@@ -52,7 +87,7 @@
       <div class="welcome">
         <strong>Welcome! Two things to set up.</strong>
         <ol>
-          <li>Your own dump of the game's RomFS (base game + latest update). In Citron, Eden or yuzu: right-click the game → <em>Dump RomFS</em>. In Ryujinx: right-click → <em>Extract Data → RomFS</em>.</li>
+          <li>Your game: point the app at your own <span class="mono">.xci</span>/<span class="mono">.nsp</span> (with the latest update) and your <span class="mono">prod.keys</span>. Files your emulator already knows about are listed below.</li>
           <li>Where the merged mod goes, usually your emulator's mod folder.</li>
         </ol>
       </div>
@@ -60,27 +95,58 @@
 
     <section>
       <h2>Game files</h2>
-      <p class="muted">The dumped <span class="mono">romfs</span> folder (it contains <span class="mono">asset/CharacterEditor.rdb</span>). Mods are always merged onto these clean files.</p>
-      <div class="row">
-        <span class="path mono truncate" class:unset={!s?.romfs} title={s?.romfs ?? ''}>{s?.romfs ?? 'Not set'}</span>
-        <button class="btn" onclick={() => pickRomfs()}><Icon name="folder" size={15} />Browse…</button>
+      <p class="muted">Mods are always merged onto clean copies of the game's files. The app reads them from your game dump.</p>
+      <div class="seg" role="radiogroup" aria-label="Game source">
+        <button role="radio" aria-checked={mode === 'files'} class:on={mode === 'files'} onclick={() => (mode = 'files')}>Game files (.xci / .nsp)</button>
+        <button role="radio" aria-checked={mode === 'dump'} class:on={mode === 'dump'} onclick={() => (mode = 'dump')}>RomFS dump folder</button>
       </div>
-      {#if !s?.romfs && dumps.length}
-        <div class="row wrap-row">
-          <span class="muted">Found:</span>
-          {#each dumps as d (d)}<button class="btn" onclick={() => pickRomfs(d)}>{d}</button>{/each}
-        </div>
-      {/if}
-      {#if s?.romfs}
+
+      {#if mode === 'files'}
+        {#if s?.game_source}
+          <div class="source">
+            <div class="src-head">
+              <span class="status ok"><Icon name="check" size={15} stroke={2.4} />Game {s.game_source.version ?? '?'}</span>
+              {#if s.game_source.build_id}<span class="mono muted" title="Executable build id">build {s.game_source.build_id.slice(0, 16)}…</span>{/if}
+            </div>
+            {#each s.game_source.files as f (f)}<div class="mono truncate soft" title={f}>{fileName(f)}</div>{/each}
+          </div>
+        {/if}
         <div class="row">
-          {#if snap?.index.loading}
+          <label for="keys" class="muted nowrap">Keys</label>
+          <span id="keys" class="path mono truncate" class:unset={!keysPath} title={keysPath}>{keysPath || 'prod.keys not found'}</span>
+          <button class="btn" onclick={pickKeys}>Change…</button>
+        </div>
+        <div class="row wrap-row">
+          <button class="btn primary" disabled={reading || !keysPath} onclick={pickFiles}><Icon name="folder" size={15} />Choose files…</button>
+          {#each hints.files.filter((f) => !s?.game_source?.files.includes(f)) as f (f)}
+            <button class="btn" disabled={reading || !keysPath} title={f} onclick={() => useFiles([f])}>Use {fileName(f)}</button>
+          {/each}
+        </div>
+        <p class="muted small">Pick the base game and its update together (a combined XCI like yours holds both). Your files are only read, never changed. The app keeps just the 8 RDB files it needs (about 14 MB) and reads the files again when they change.</p>
+      {:else if mode === 'dump'}
+        <p class="muted">The dumped <span class="mono">romfs</span> folder (it contains <span class="mono">asset/CharacterEditor.rdb</span>). In Citron, Eden or yuzu: right-click the game → <em>Dump RomFS</em>.</p>
+        <div class="row">
+          <span class="path mono truncate" class:unset={!s?.romfs || !!s?.game_source} title={s?.game_source ? '' : (s?.romfs ?? '')}>{s?.romfs && !s.game_source ? s.romfs : 'Not set'}</span>
+          <button class="btn" onclick={() => pickRomfs()}><Icon name="folder" size={15} />Browse…</button>
+        </div>
+        {#if dumps.length}
+          <div class="row wrap-row">
+            <span class="muted">Found:</span>
+            {#each dumps.filter((d) => d !== s?.romfs) as d (d)}<button class="btn" onclick={() => pickRomfs(d)}>{d}</button>{/each}
+          </div>
+        {/if}
+      {/if}
+
+      {#if s?.romfs || reading}
+        <div class="row">
+          {#if reading || snap?.index.loading}
             <span class="status"><span class="spinner"></span>Reading game files…</span>
           {:else if snap?.index.ready}
             <span class="status ok"><Icon name="check" size={15} stroke={2.4} />{snap.index.rdbs} RDB files, {snap.index.assets.toLocaleString()} assets</span>
           {:else if snap?.index.error}
             <span class="status bad"><Icon name="warn" size={15} />{snap.index.error}</span>
           {/if}
-          <button class="btn ghost" disabled={snap?.index.loading} onclick={() => store.run(api.reindex)} title="Do this after updating the game and dumping it again"><Icon name="refresh" size={15} />Re-index</button>
+          <button class="btn ghost" disabled={snap?.index.loading} onclick={() => store.run(api.reindex)} title="Read the game files again"><Icon name="refresh" size={15} />Re-index</button>
         </div>
       {/if}
     </section>
@@ -228,6 +294,24 @@
     border-color: var(--accent);
     background: var(--accent-soft);
   }
+  .source {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--field);
+  }
+  .src-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: 4px;
+  }
+  .soft {
+    color: var(--text-soft);
+  }
   .welcome {
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius);
@@ -252,6 +336,7 @@
   }
   .seg {
     display: inline-flex;
+    align-self: flex-start;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     overflow: hidden;

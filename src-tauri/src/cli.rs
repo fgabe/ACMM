@@ -14,6 +14,8 @@ Commands:
   install <zip|7z|folder>      Install a mod (first option if there are several)
   merge [--profile NAME]       Merge enabled mods into the configured output folder
   check-dump <romfs>           Verify every RDB in a game dump parses and re-saves identically
+  game-files <xci|nsp>... [--keys prod.keys] [--out DIR]
+                               Read the game straight from .xci/.nsp files and extract its RDBs
   help                         Show this help
 ";
 
@@ -33,6 +35,7 @@ pub fn run(args: &[String]) -> i32 {
         "install" => install(args.get(1)),
         "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
         "check-dump" => check_dump(args.get(1)),
+        "game-files" => game_files(&args[1..]),
         "help" | "-h" | "--help" => {
             print!("{HELP}");
             Ok(())
@@ -191,5 +194,40 @@ fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
         anyhow::bail!("{failures} RDB problem(s), {mismatched} external file mismatch(es)");
     }
     println!("Dump looks good.");
+    Ok(())
+}
+
+fn game_files(args: &[String]) -> anyhow::Result<()> {
+    use aocmm_core::nx;
+    let mut paths = Vec::new();
+    let mut keys = None;
+    let mut out = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--keys" => keys = it.next().map(std::path::PathBuf::from),
+            "--out" => out = it.next().map(std::path::PathBuf::from),
+            p => paths.push(std::path::PathBuf::from(p)),
+        }
+    }
+    anyhow::ensure!(!paths.is_empty(), "game-files needs at least one .xci or .nsp");
+    let keys_path = keys.or_else(|| nx::find_prod_keys().into_iter().next()).ok_or_else(|| anyhow::anyhow!("no prod.keys found; pass --keys"))?;
+    println!("Keys: {}", keys_path.display());
+    let game = nx::GameFiles::open(&paths, &nx::Keys::load(&keys_path)?)?;
+    for n in &game.ncas {
+        println!(
+            "  {:016X} {:?}{} {}",
+            n.title_id,
+            n.content_type,
+            if n.is_patch() { " (update patch)" } else { "" },
+            if n.has_key() { "" } else { "[no key]" }
+        );
+    }
+    println!("Version: {}", game.display_version().unwrap_or_else(|| "?".into()));
+    println!("Executable build id: {}", game.main_build_id().unwrap_or_else(|e| format!("? ({e:#})")));
+    if let Some(dest) = out {
+        let x = nx::extract_rdbs(&game, &dest, &mut |m| println!("{m}"))?;
+        println!("Extracted {} RDB files to {}", x.rdbs, x.romfs.display());
+    }
     Ok(())
 }

@@ -53,6 +53,8 @@ pub struct Settings {
     /// Accent colour name used by the UI.
     pub accent: String,
     pub perf: super::perf::PerfSettings,
+    /// Set when the game comes from .xci/.nsp files rather than a RomFS dump.
+    pub game_source: Option<super::nx::GameSource>,
     /// Performance settings at the last successful Apply.
     pub applied_perf: Option<super::perf::PerfSettings>,
 }
@@ -68,6 +70,7 @@ impl Default for Settings {
             dark_mode: true,
             accent: "malice".into(),
             perf: Default::default(),
+            game_source: None,
             applied_perf: None,
         }
     }

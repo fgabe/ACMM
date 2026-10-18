@@ -79,6 +79,7 @@ dependencies = [
 name = "aocmm-core"
 version = "0.2.0"
 dependencies = [
+ "aes",
  "anyhow",
  "crc32fast",
  "crossbeam-channel",

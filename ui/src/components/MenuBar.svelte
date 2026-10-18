@@ -106,7 +106,7 @@
 
   <div class="chips">
     {#if snap?.index.ready}
-      <span class="chip"><span class="dot ok"></span>Game files ready · {snap.index.assets.toLocaleString()} assets</span>
+      <span class="chip"><span class="dot ok"></span>{snap.settings.game_source ? `Game ${snap.settings.game_source.version ?? '?'} · from your game files` : `Game files ready · ${snap.index.assets.toLocaleString()} assets`}</span>
     {:else if snap?.index.loading}
       <span class="chip"><span class="spinner"></span>Reading game files</span>
     {:else}

@@ -30,13 +30,17 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 ## Setup
 
-1. **Dump the RomFS** of your own copy of the game, with the latest update installed.
-   - Citron / Eden / yuzu forks: right-click the game → *Dump RomFS*
-   - Ryujinx: right-click → *Extract Data* → *RomFS*
-2. Start AoC Mod Manager. In **Settings**, choose the dumped `romfs` folder (the one containing
-   `asset/CharacterEditor.rdb`). Common emulator dump locations are detected automatically.
+1. Start AoC Mod Manager and open **Settings → Game files**.
+2. Pick your own **`.xci` / `.nsp`** of the game with the latest update (a combined XCI with the update
+   works, or the base game and the update NSP together) and your **`prod.keys`**. Files and keys your
+   emulator already knows about are offered automatically.
+   - The app only reads them: it decrypts the base game and applies the update's patch layer in
+     memory, then keeps just the 8 `.rdb` files the merger needs (about 14 MB). It reads them again
+     when the files change.
+   - Prefer a RomFS dump? Switch to **RomFS dump folder** and pick the folder containing
+     `asset/CharacterEditor.rdb` (Citron / Eden / yuzu: right-click the game → *Dump RomFS*).
 3. Under **Output**, click your emulator (or pick a folder / SD card).
-4. Install mods, order them, then click **▶ Apply mods**.
+4. Install mods, order them, then click **Apply**.
 5. Disable or remove the individual mods in your emulator's own mod list, so only the merged mod
    (`000_AOC_MERGED_MODS` by default) is active.
 
@@ -71,6 +75,7 @@ aoc-mod-manager list                 # list mods in the current profile
 aoc-mod-manager install <zip|7z|dir> # install a mod
 aoc-mod-manager merge [--profile P]  # merge with the settings saved by the GUI
 aoc-mod-manager check-dump <romfs>   # verify the RDB reader/writer against your dump
+aoc-mod-manager game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files
 ```
 
 ## Data location

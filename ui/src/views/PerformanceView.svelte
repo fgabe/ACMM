@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, PERF_SOURCE_MODS, type PerfSettings } from '../lib/api';
+  import { api, PERF_BUILD, PERF_SOURCE_MODS, type PerfSettings } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
@@ -23,6 +23,8 @@
   ];
 
   const perf = $derived(store.snap?.settings.perf);
+  const game = $derived(store.snap?.settings.game_source);
+  const buildMatch = $derived(game?.build_id ? game.build_id.toUpperCase() === PERF_BUILD : null);
   let customW = $state('1920');
   let customH = $state('1080');
 
@@ -87,7 +89,13 @@
       >
       Include in merge
     </label>
-    <span class="target muted"><Icon name="check" size={14} stroke={2.4} />Patches for game version 1.3.0</span>
+    {#if buildMatch === true}
+      <span class="target ok"><Icon name="check" size={14} stroke={2.4} />Matches your game ({game?.version ?? '1.3.0'})</span>
+    {:else if buildMatch === false}
+      <span class="target bad"><Icon name="warn" size={14} />Your game is {game?.version ?? 'a different version'}; these patches are for 1.3.0 and won't apply</span>
+    {:else}
+      <span class="target muted" title="Use your .xci/.nsp in Settings to have this checked"><Icon name="check" size={14} stroke={2.4} />Patches for game version 1.3.0</span>
+    {/if}
   </div>
 
   <div class="split" class:off={!perf.enabled}>
@@ -228,6 +236,12 @@
   }
   .small {
     font-size: 12.5px;
+  }
+  .target.ok {
+    color: var(--ok);
+  }
+  .target.bad {
+    color: var(--warn);
   }
   .soft {
     color: var(--text-soft);
