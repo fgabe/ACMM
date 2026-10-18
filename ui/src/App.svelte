@@ -1,6 +1,7 @@
 <script lang="ts">
   import BottomPanel from './components/BottomPanel.svelte';
   import ConflictsDialog from './components/ConflictsDialog.svelte';
+  import ExtractDialog from './components/ExtractDialog.svelte';
   import Dialogs from './components/Dialogs.svelte';
   import MenuBar from './components/MenuBar.svelte';
   import Rail from './components/Rail.svelte';
@@ -55,6 +56,7 @@
     <div class="busy" role="status"><span class="spinner"></span>{store.download ? `Downloading ${store.download.file}… ${Math.round((store.download.received / Math.max(store.download.total, 1)) * 100)}%` : 'Preparing mod…'}</div>
   {/if}
   {#if store.conflictsOpen}<ConflictsDialog />{/if}
+  {#if store.extractOpen}<ExtractDialog />{/if}
   <datalist id="cat-list">{#each CATEGORIES as c (c)}<option value={c}></option>{/each}</datalist>
   <Dialogs />
   <Toasts />

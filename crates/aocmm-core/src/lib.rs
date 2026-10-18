@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod category;
 pub mod config;
 pub mod exefs;

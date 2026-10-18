@@ -168,6 +168,7 @@
         <button role="menuitem" onclick={() => menuAction(() => openOnGameBanana(m.gb_id!))}>GameBanana page</button>
       {/if}
       <button role="menuitem" onclick={() => menuAction(() => api.getModDetails(m.id).then((d) => act.openFolder(d.dir)))}>Open folder</button>
+      <button role="menuitem" disabled={!m.assets} onclick={() => menuAction(() => act.extractOriginals(m.id))}>Extract original assets…</button>
       <button role="menuitem" class="danger" onclick={() => menuAction(() => act.removeMod(m.id))}>Uninstall<span class="kbd">Del</span></button>
     </div>
   {/if}

@@ -14,6 +14,8 @@ Commands:
   install <zip|7z|folder>      Install a mod (first option if there are several)
   merge [--profile NAME]       Merge enabled mods into the configured output folder
   check-dump <romfs>           Verify every RDB in a game dump parses and re-saves identically
+  extract-asset <ktid>... [--out DIR]
+                               Extract original game assets (from your configured game files)
   game-files <xci|nsp>... [--keys prod.keys] [--out DIR]
                                Read the game straight from .xci/.nsp files and extract its RDBs
   help                         Show this help
@@ -36,6 +38,7 @@ pub fn run(args: &[String]) -> i32 {
         "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
         "check-dump" => check_dump(args.get(1)),
         "game-files" => game_files(&args[1..]),
+        "extract-asset" => extract_asset(&args[1..]),
         "help" | "-h" | "--help" => {
             print!("{HELP}");
             Ok(())
@@ -229,6 +232,39 @@ fn game_files(args: &[String]) -> anyhow::Result<()> {
     if let Some(dest) = out {
         let x = nx::extract_rdbs(&game, &dest, &mut |m| println!("{m}"))?;
         println!("Extracted {} RDB files to {}", x.rdbs, x.romfs.display());
+    }
+    Ok(())
+}
+
+fn extract_asset(args: &[String]) -> anyhow::Result<()> {
+    use aocmm_core::{assets, ktid::Ktid};
+    let mut out = std::path::PathBuf::from(".");
+    let mut ktids = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--out" {
+            out = it.next().map(std::path::PathBuf::from).ok_or_else(|| anyhow::anyhow!("--out needs a folder"))?;
+        } else {
+            ktids.push(Ktid::from_file_name(std::path::Path::new(&format!("{a}.file"))).ok_or_else(|| anyhow::anyhow!("{a} isn't a KTID like 0x0041f7cb"))?);
+        }
+    }
+    anyhow::ensure!(!ktids.is_empty(), "extract-asset needs at least one KTID");
+    let settings = config::Settings::load();
+    let romfs = settings.romfs.clone().ok_or_else(|| anyhow::anyhow!("set the game files in the GUI first"))?;
+    let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
+    let game = assets::GameData::open(&settings)?;
+    let mut ok = Vec::new();
+    for (k, r) in assets::extract_many(&game, &index, &ktids) {
+        match r {
+            Ok(a) => {
+                println!("{k}: {} bytes ({}, from {})", a.data.len(), a.extension(), a.rdb);
+                ok.push(a);
+            }
+            Err(e) => eprintln!("{k}: {e:#}"),
+        }
+    }
+    for p in assets::write_assets(&ok, &out)? {
+        println!("wrote {}", p.display());
     }
     Ok(())
 }

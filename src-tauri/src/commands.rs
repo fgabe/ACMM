@@ -848,6 +848,102 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
     Ok(register_pending(&app, prepared, Some(ctx)))
 }
 
+// ---------- extracting game assets ----------
+
+#[derive(Serialize)]
+pub struct ExtractReport {
+    written: Vec<PathBuf>,
+    errors: Vec<(String, String)>,
+    test_mod: Option<String>,
+}
+
+/// Extract original assets to `dest`; optionally also install them unchanged as a test mod.
+#[tauri::command]
+pub async fn extract_assets(app: AppHandle, ktids: Vec<String>, dest: Option<PathBuf>, test_mod: bool) -> CmdResult<ExtractReport> {
+    use aocmm_core::{assets, ktid::Ktid};
+    let mut parsed = Vec::new();
+    for k in &ktids {
+        let t = k.trim();
+        if t.is_empty() {
+            continue;
+        }
+        parsed.push(Ktid::from_file_name(std::path::Path::new(&format!("{t}.file"))).ok_or_else(|| format!("\"{t}\" isn't an asset id like 0x0041f7cb"))?);
+    }
+    if parsed.is_empty() {
+        return Err("Enter at least one asset id.".into());
+    }
+    if dest.is_none() && !test_mod {
+        return Err("Choose a folder, or install as a test mod.".into());
+    }
+    let (settings, index) = {
+        let state = app.state::<AppState>();
+        let s = state.lock();
+        (s.settings.clone(), s.index.clone().ok_or("The game files are still being read; try again in a moment.")?)
+    };
+    let app2 = app.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<ExtractReport> {
+        let game = assets::GameData::open(&settings)?;
+        let mut ok = Vec::new();
+        let mut errors = Vec::new();
+        for (k, r) in assets::extract_many(&game, &index, &parsed) {
+            match r {
+                Ok(a) => ok.push(a),
+                Err(e) => errors.push((k.to_string(), format!("{e:#}"))),
+            }
+        }
+        let written = match &dest {
+            Some(d) => assets::write_assets(&ok, d)?,
+            None => Vec::new(),
+        };
+        let mut test = None;
+        if test_mod && !ok.is_empty() {
+            // An unchanged copy of the assets as a mod: applying it must load exactly like vanilla.
+            let tmp = config::cache_dir().join(format!("testmod-{}", std::process::id()));
+            let data = tmp.join("Vanilla test").join("romfs/asset/data");
+            std::fs::create_dir_all(&data)?;
+            for a in &ok {
+                std::fs::write(data.join(a.ktid.external_file_name()), &a.data)?;
+            }
+            let prepared = mods::prepare_install(&tmp.join("Vanilla test"))?;
+            let mut meta = prepared.meta.clone();
+            meta.name = format!("Vanilla test ({} asset{})", ok.len(), if ok.len() == 1 { "" } else { "s" });
+            meta.category = "Other".into();
+            meta.description = "Original game assets re-inserted unchanged by Tools → Extract game asset. If the game looks and plays exactly like without mods, the merger's handling of these assets works.".into();
+            let id = mods::commit_install(&prepared, &[0], meta, InstallTarget::New, None);
+            drop(prepared);
+            let _ = std::fs::remove_dir_all(&tmp);
+            test = Some(id?);
+        }
+        for p in &written {
+            log(&app2, Level::Info, format!("Extracted {}", p.display()));
+        }
+        Ok(ExtractReport { written, errors, test_mod: test })
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e| format!("{e:#}"))?;
+    if let Some(id) = &report.test_mod {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        s.reload_library();
+        if let Some(pm) = s.order_mut().iter_mut().find(|p| &p.id == id) {
+            pm.enabled = true;
+        }
+        s.save()?;
+        drop(s);
+        changed(&app);
+    }
+    Ok(report)
+}
+
+/// The asset ids a mod replaces, for extracting their originals.
+#[tauri::command]
+pub fn mod_asset_ids(state: State<'_, AppState>, id: String) -> CmdResult<Vec<String>> {
+    let s = state.lock();
+    let m = s.mod_by_id(&id).ok_or("mod not found")?;
+    Ok(m.contents.data.keys().map(|k| k.to_string()).collect())
+}
+
 // ---------- conflicts ----------
 
 #[derive(Serialize)]

@@ -627,8 +627,14 @@ impl RomFs {
     }
 
     pub fn read(&self, f: &RomFile) -> Result<Vec<u8>> {
-        let mut buf = vec![0u8; f.size as usize];
-        self.data.read_at(self.file_data + f.offset, &mut buf)?;
+        self.read_range(f, 0, f.size)
+    }
+
+    /// `len` bytes at `offset` inside a file.
+    pub fn read_range(&self, f: &RomFile, offset: u64, len: u64) -> Result<Vec<u8>> {
+        ensure!(offset + len <= f.size, "read past the end of {}", f.name);
+        let mut buf = vec![0u8; len as usize];
+        self.data.read_at(self.file_data + f.offset + offset, &mut buf)?;
         Ok(buf)
     }
 }
@@ -689,6 +695,15 @@ impl GameFiles {
 
     pub fn update_program(&self) -> Option<&Nca> {
         self.ncas.iter().find(|n| matches!(n.title_id, BASE_TITLE | UPDATE_TITLE) && n.content_type == ContentType::Program && n.is_patch())
+    }
+
+    /// RomFS of each DLC pack present.
+    pub fn dlc_romfs(&self) -> Vec<RomFs> {
+        self.ncas
+            .iter()
+            .filter(|n| n.title_id & !0xFFF == BASE_TITLE + 0x1000 && matches!(n.content_type, ContentType::Data | ContentType::PublicData))
+            .filter_map(|n| n.romfs().ok())
+            .collect()
     }
 
     /// The RomFS the game actually runs with: the update over the base, or the base alone.

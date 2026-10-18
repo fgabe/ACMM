@@ -113,6 +113,7 @@ export type GbPage = {
   installed: ExistingMod | null;
   update: boolean;
 };
+export type ExtractReport = { written: string[]; errors: [string, string][]; test_mod: string | null };
 export type DownloadProgress = { file: string; received: number; total: number } | null;
 export type LogLine = { level: 'info' | 'warn' | 'error' | 'success'; text: string };
 export type Conflict = { kind: 'asset' | 'rdb' | 'patch' | 'file'; key: string; winner: string; losers: string[] };
@@ -155,6 +156,8 @@ export const api = {
   setPreviewImage: (id: string, path: string) => invoke<void>('set_preview_image', { id, path }),
   setCategory: (id: string, category: string) => invoke<void>('set_category', { id, category }),
   getConflicts: () => invoke<Conflict[]>('get_conflicts'),
+  extractAssets: (ktids: string[], dest: string | null, testMod: boolean) => invoke<ExtractReport>('extract_assets', { ktids, dest, testMod }),
+  modAssetIds: (id: string) => invoke<string[]>('mod_asset_ids', { id }),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
   setPerf: (perf: PerfSettings) => invoke<void>('set_perf', { perf }),

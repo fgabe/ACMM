@@ -31,6 +31,9 @@ class Store {
   /** GameBanana mod to show when the Browse view opens. */
   browseFocus = $state<number | null>(null);
   conflictsOpen = $state(false);
+  extractOpen = $state(false);
+  /** Asset ids to pre-fill the Extract dialog with. */
+  extractPreset = $state<string[]>([]);
   private queue: string[] = [];
   private toastId = 0;
 

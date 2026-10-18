@@ -26,6 +26,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
 - Safe output: only files written by the last merge are ever removed (tracked in `.aocmm-manifest.json`)
+- Extract original game assets by id (decompressed, from the base game, update or DLC), or the originals of
+  everything a mod replaces; optionally re-insert them unchanged as a test mod to check the merger in-game
 - Command-line mode for scripting
 
 ## Setup
@@ -75,6 +77,7 @@ aoc-mod-manager list                 # list mods in the current profile
 aoc-mod-manager install <zip|7z|dir> # install a mod
 aoc-mod-manager merge [--profile P]  # merge with the settings saved by the GUI
 aoc-mod-manager check-dump <romfs>   # verify the RDB reader/writer against your dump
+aoc-mod-manager extract-asset <ktid>... [--out DIR]   # extract original game assets
 aoc-mod-manager game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files
 ```
 

@@ -52,6 +52,8 @@ fn main() {
             commands::gb_page,
             commands::gb_install,
             commands::get_conflicts,
+            commands::extract_assets,
+            commands::mod_asset_ids,
             commands::update_settings,
             commands::set_romfs,
             commands::detect_game_files,

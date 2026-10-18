@@ -31,6 +31,7 @@
     Tools: [
       { label: 'Apply mods', run: () => store.apply(), disabled: snap?.merging },
       { label: 'Conflicts…', run: () => (store.conflictsOpen = true) },
+      { label: 'Extract game asset…', run: () => (store.extractOpen = true), disabled: !snap?.index.ready },
       { label: 'Remove merged mod from output', run: act.clearOutput, disabled: !snap?.output_has_merge },
       'sep',
       { label: 'Re-index game files', run: () => store.run(api.reindex), disabled: !snap?.settings.romfs },

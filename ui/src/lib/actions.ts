@@ -69,3 +69,15 @@ export function openLink(url: string) {
 export function openFolder(path: string | null | undefined) {
   if (path) store.run(() => api.openPath(path));
 }
+
+/** Open the Extract dialog with the original versions of everything a mod replaces. */
+export async function extractOriginals(id: string) {
+  const ids = await store.run(() => api.modAssetIds(id));
+  if (!ids) return;
+  if (!ids.length) {
+    store.toast('warn', 'This mod replaces no game assets (only patches or other files).');
+    return;
+  }
+  store.extractPreset = ids;
+  store.extractOpen = true;
+}

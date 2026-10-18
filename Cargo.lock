@@ -84,6 +84,7 @@ dependencies = [
  "crc32fast",
  "crossbeam-channel",
  "dirs",
+ "flate2",
  "md-5",
  "serde",
  "serde_json",
