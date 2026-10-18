@@ -47,6 +47,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
 - Safe output: only files written by the last merge are ever removed (tracked in `.acmm-manifest.json`)
+- Package a mod for sharing: a clean zip in the standard mergeable layout (variants as options) with its info,
+  preview and a README, plus an optional ready-to-play zip for people without ACMM
 - Extract original game assets by id (decompressed, from the base game, update or DLC), or the originals of
   everything a mod replaces; optionally re-insert them unchanged as a test mod to check the merger in-game
 - Command-line mode for scripting
@@ -98,6 +100,7 @@ acmm list                 # list mods in the current profile
 acmm install <zip|7z|dir> # install a mod
 acmm merge [--profile P]  # merge with the settings saved by the GUI
 acmm check                # report problems with the enabled mods
+acmm package <mod> [--out DIR] [--standalone]   # zip a mod for sharing
 acmm check-dump <romfs>   # verify the RDB reader/writer against your dump
 acmm extract-asset <ktid>... [--out DIR]   # extract original game assets
 acmm game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files

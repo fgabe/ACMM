@@ -802,6 +802,63 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
     Ok(register_pending(&app, prepared, Some(ctx)))
 }
 
+// ---------- packaging ----------
+
+#[derive(Serialize)]
+pub struct PackageResult {
+    report: acmm_core::package::PackageReport,
+    issues: Vec<acmm_core::check::Issue>,
+}
+
+/// Problems with one mod, as the pre-apply check sees them.
+#[tauri::command]
+pub fn check_one_mod(state: State<'_, AppState>, id: String) -> CmdResult<Vec<acmm_core::check::Issue>> {
+    let s = state.lock();
+    let m = s.mod_by_id(&id).ok_or("mod not found")?;
+    let issues = acmm_core::check::check(&acmm_core::check::CheckInput {
+        index: s.index.as_ref(),
+        game: s.settings.game_source.as_ref(),
+        mods: &[m],
+        output: None,
+        perf_on: false,
+    });
+    // Setup problems (like "no output folder") don't matter for packaging.
+    Ok(issues.into_iter().filter(|i| i.mod_id.is_some()).collect())
+}
+
+/// Zip a mod for sharing; with `standalone`, also merge it alone into a ready-to-play zip.
+#[tauri::command]
+pub async fn package_mod(app: AppHandle, id: String, out_dir: PathBuf, standalone: bool) -> CmdResult<PackageResult> {
+    let issues = check_one_mod(app.state::<AppState>(), id.clone())?;
+    let (m, index) = {
+        let state = app.state::<AppState>();
+        let s = state.lock();
+        (s.mod_by_id(&id).cloned().ok_or("mod not found")?, s.index.clone())
+    };
+    let report = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<acmm_core::package::PackageReport> {
+        if !standalone {
+            return acmm_core::package::package(&m, &out_dir, None);
+        }
+        let index = index.ok_or_else(|| anyhow::anyhow!("the game files are still loading; the ready-to-play version needs them"))?;
+        let tmp = config::cache_dir().join(format!("package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        merger::run(MergeJob { index, output: tmp.clone(), mods: vec![m.clone()], perf: Vec::new() }, tx);
+        let done = rx.iter().find_map(|e| if let Event::Done(r) = e { Some(r) } else { None });
+        if let Some(Err(e)) = done {
+            anyhow::bail!("couldn't build the ready-to-play version: {e}");
+        }
+        let r = acmm_core::package::package(&m, &out_dir, Some(&tmp));
+        let _ = std::fs::remove_dir_all(&tmp);
+        r
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e| format!("{e:#}"))?;
+    log(&app, Level::Success, format!("Packaged {}", report.zip.display()));
+    Ok(PackageResult { report, issues })
+}
+
 // ---------- sharing profiles ----------
 
 #[derive(Serialize)]

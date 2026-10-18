@@ -9,6 +9,7 @@ pub mod ktid;
 pub mod merger;
 pub mod mods;
 pub mod nx;
+pub mod package;
 pub mod perf;
 pub mod rdb;
 pub mod share;

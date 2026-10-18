@@ -34,6 +34,8 @@ class Store {
   extractOpen = $state(false);
   aboutOpen = $state(false);
   shareMode = $state<'export' | 'import' | null>(null);
+  /** Mod being packaged for sharing. */
+  packageId = $state<string | null>(null);
   /** Result of a mod check; `forApply` when it interrupted an Apply. */
   check = $state<{ issues: Issue[]; forApply: boolean } | null>(null);
   /** Asset ids to pre-fill the Extract dialog with. */

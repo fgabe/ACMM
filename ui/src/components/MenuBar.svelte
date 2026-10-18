@@ -36,6 +36,7 @@
       { label: 'Conflicts…', run: () => (store.conflictsOpen = true) },
       { label: 'Check mods…', run: () => store.runCheck() },
       { label: 'Extract game asset…', run: () => (store.extractOpen = true), disabled: !snap?.index.ready },
+      { label: 'Package selected mod…', run: () => (store.packageId = store.selectedId), disabled: !store.selectedId },
       { label: 'Remove merged mod from output', run: act.clearOutput, disabled: !snap?.output_has_merge },
       'sep',
       { label: 'Re-index game files', run: () => store.run(api.reindex), disabled: !snap?.settings.romfs },

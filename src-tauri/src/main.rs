@@ -55,6 +55,8 @@ fn main() {
             commands::extract_assets,
             commands::check_mods,
             commands::export_profile,
+            commands::check_one_mod,
+            commands::package_mod,
             commands::export_profile_file,
             commands::import_preview,
             commands::import_profile,

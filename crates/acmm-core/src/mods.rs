@@ -283,6 +283,21 @@ pub fn prepare_install(source: &Path) -> Result<PreparedInstall> {
         meta.description = text;
     }
     meta.category = super::category::guess(&meta.name, &meta.description, None);
+    // Mods packaged by ACMM (or copied out of a library) carry their info in acmm.json.
+    if let Some(packed) = find_packaged_meta(&root, &candidates) {
+        for (dst, src) in [
+            (&mut meta.name, packed.name),
+            (&mut meta.version, packed.version),
+            (&mut meta.author, packed.author),
+            (&mut meta.description, packed.description),
+            (&mut meta.url, packed.url),
+            (&mut meta.category, packed.category),
+        ] {
+            if !src.trim().is_empty() {
+                *dst = src;
+            }
+        }
+    }
     let preview = find_preview(&root);
     let prepared = PreparedInstall { source: source.to_path_buf(), candidates, meta, preview, temp };
     if prepared.candidates.is_empty() {
@@ -443,6 +458,24 @@ fn is_asset_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name);
     let hex = stem.strip_prefix("0x").or_else(|| stem.strip_prefix("0X")).unwrap_or(stem);
     hex.len() == 8 && hex.chars().all(|c| c.is_ascii_hexdigit()) && (stem.len() == 10 || name.contains('.'))
+}
+
+/// `acmm.json` next to a candidate or in one of its parent folders (up to the archive root).
+fn find_packaged_meta(root: &Path, candidates: &[Candidate]) -> Option<ModMeta> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for c in candidates {
+        let start = c.romfs.as_ref().or(c.exefs.as_ref()).or(c.loose_data.as_ref())?;
+        let mut d = start.parent();
+        while let Some(dir) = d {
+            dirs.push(dir.to_path_buf());
+            if dir == root || !dir.starts_with(root) {
+                break;
+            }
+            d = dir.parent();
+        }
+    }
+    dirs.push(root.to_path_buf());
+    dirs.iter().find_map(|d| read_json::<ModMeta>(&d.join(META_FILE)).ok())
 }
 
 fn has_asset_files(dir: &Path) -> bool {

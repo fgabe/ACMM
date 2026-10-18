@@ -14,6 +14,8 @@ Commands:
   install <zip|7z|folder>      Install a mod (first option if there are several)
   merge [--profile NAME]       Merge enabled mods into the configured output folder
   check                        Report problems with the enabled mods and setup
+  package <mod> [--out DIR] [--standalone]
+                               Zip a mod (name or id) for sharing; --standalone adds a ready-to-play zip
   check-dump <romfs>           Verify every RDB in a game dump parses and re-saves identically
   extract-asset <ktid>... [--out DIR]
                                Extract original game assets (from your configured game files)
@@ -39,6 +41,7 @@ pub fn run(args: &[String]) -> i32 {
         "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
         "check-dump" => check_dump(args.get(1)),
         "check" => check(),
+        "package" => package(&args[1..]),
         "game-files" => game_files(&args[1..]),
         "extract-asset" => extract_asset(&args[1..]),
         "help" | "-h" | "--help" => {
@@ -289,6 +292,49 @@ fn check() -> anyhow::Result<()> {
     }
     for i in issues {
         println!("[{:?}] {}{}: {}", i.severity, i.mod_name.map(|n| format!("{n} — ")).unwrap_or_default(), i.title, i.detail);
+    }
+    Ok(())
+}
+
+fn package(args: &[String]) -> anyhow::Result<()> {
+    let mut out = std::path::PathBuf::from(".");
+    let mut standalone = false;
+    let mut name = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().map(std::path::PathBuf::from).ok_or_else(|| anyhow::anyhow!("--out needs a folder"))?,
+            "--standalone" => standalone = true,
+            n => name = Some(n.to_string()),
+        }
+    }
+    let name = name.ok_or_else(|| anyhow::anyhow!("package needs a mod name or id"))?;
+    let m = mods::load_library()
+        .into_iter()
+        .find(|m| m.id == name || m.meta.name.eq_ignore_ascii_case(&name))
+        .ok_or_else(|| anyhow::anyhow!("no installed mod called {name}"))?;
+    let merged = if standalone {
+        let settings = config::Settings::load();
+        let romfs = settings.romfs.clone().ok_or_else(|| anyhow::anyhow!("set the game files in the GUI first"))?;
+        let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
+        let tmp = config::cache_dir().join("package-cli");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        merger::run(merger::MergeJob { index, output: tmp.clone(), mods: vec![m.clone()], perf: Vec::new() }, tx);
+        if let Some(merger::Event::Done(Err(e))) = rx.iter().find(|e| matches!(e, merger::Event::Done(_))) {
+            anyhow::bail!("merge failed: {e}");
+        }
+        Some(tmp)
+    } else {
+        None
+    };
+    let r = acmm_core::package::package(&m, &out, merged.as_deref())?;
+    if let Some(t) = merged {
+        let _ = std::fs::remove_dir_all(t);
+    }
+    println!("wrote {} ({} files, {} bytes)", r.zip.display(), r.files, r.bytes);
+    if let Some(s) = r.standalone {
+        println!("wrote {}", s.display());
     }
     Ok(())
 }
