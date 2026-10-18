@@ -177,7 +177,8 @@ impl Profiles {
     }
 
     /// Make sure every installed mod appears exactly once in every profile and
-    /// drop mods that were deleted. New mods go on top, disabled in other profiles.
+    /// drop mods that were deleted. New mods go at the bottom (lowest priority), disabled in
+    /// other profiles.
     pub fn sync(&mut self, installed: &[String], current: &str) {
         for list in self.applied.values_mut() {
             list.retain(|m| installed.contains(&m.id));
@@ -188,7 +189,7 @@ impl Profiles {
             list.retain(|m| seen.insert(m.id.clone()));
             for id in installed {
                 if !list.iter().any(|m| &m.id == id) {
-                    list.insert(0, ProfileMod { id: id.clone(), enabled: name == current });
+                    list.push(ProfileMod { id: id.clone(), enabled: name == current });
                 }
             }
         }

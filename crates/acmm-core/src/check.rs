@@ -55,6 +55,9 @@ impl Issue {
 pub struct CheckInput<'a> {
     pub index: Option<&'a GameIndex>,
     pub game: Option<&'a GameSource>,
+    /// The game's romfs folder, to compare replaced files with the originals when they're
+    /// there (a full dump has them; ACMM's cache from .xci/.nsp only keeps the RDBs).
+    pub romfs: Option<&'a Path>,
     /// Enabled mods, highest priority first.
     pub mods: &'a [&'a InstalledMod],
     pub output: Option<&'a Path>,
@@ -231,6 +234,35 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
                     );
                 }
             }
+    }
+
+    // Replacement videos the game's player may not be able to play.
+    let mut bad_videos = Vec::new();
+    for (rel, path) in &c.files {
+        let Some(game_rel) = rel.strip_prefix("romfs/").filter(|r| r.to_ascii_lowercase().ends_with(".webm")) else { continue };
+        let Some(info) = super::video::read_info(path) else { continue };
+        let original = input.romfs.map(|r| r.join(game_rel)).filter(|p| p.is_file()).and_then(|p| super::video::read_info(&p));
+        let problem = match &original {
+            Some(o) if o.codec != info.codec || (o.width, o.height) != (info.width, info.height) => Some(format!("{game_rel}: {}, the game's is {}", info.describe(), o.describe())),
+            None if info.codec != super::video::GAME_CODEC => Some(format!("{game_rel}: {}, the game's videos are all VP9", info.describe())),
+            _ => None,
+        };
+        bad_videos.extend(problem);
+    }
+    if !bad_videos.is_empty() {
+        let n = bad_videos.len();
+        out.push(version_fixes(
+            issue(
+                Severity::Warning,
+                Some(m),
+                if n == 1 { "A video in a format the game may not play".to_string() } else { format!("{n} videos in a format the game may not play") },
+                format!(
+                    "The game can freeze when such a video comes up; for the logo videos that's at startup, so the game seems not to launch.\n{}",
+                    bad_videos.join("\n")
+                ),
+            ),
+            m,
+        ));
     }
 
     // Executable patches for another game build won't apply.

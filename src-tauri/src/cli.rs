@@ -80,11 +80,11 @@ fn library_in_profile(settings: &config::Settings, profile: &str) -> anyhow::Res
 
 fn list() -> anyhow::Result<()> {
     let settings = config::Settings::load();
-    println!("Profile: {}  (top = highest priority)", settings.current_profile);
+    println!("Profile: {}  (priority 0 wins conflicts)", settings.current_profile);
     for (i, (m, enabled)) in library_in_profile(&settings, &settings.current_profile)?.iter().enumerate() {
         println!(
             "{:>3}. [{}] {}  ({} assets, {} files)",
-            i + 1,
+            i,
             if *enabled { "x" } else { " " },
             m.meta.name,
             m.contents.data.len(),
@@ -283,6 +283,7 @@ fn check() -> anyhow::Result<()> {
     let issues = acmm_core::check::check(&acmm_core::check::CheckInput {
         index: index.as_ref(),
         game: settings.game_source.as_ref(),
+        romfs: settings.romfs.as_deref(),
         mods: &refs,
         output: output.as_deref(),
         perf_on: settings.perf.enabled,

@@ -868,6 +868,7 @@ pub fn check_one_mod(state: State<'_, AppState>, id: String) -> CmdResult<Vec<ac
     let issues = acmm_core::check::check(&acmm_core::check::CheckInput {
         index: s.index.as_ref(),
         game: s.settings.game_source.as_ref(),
+        romfs: s.settings.romfs.as_deref(),
         mods: &[m],
         output: None,
         perf_on: false,
@@ -1040,6 +1041,7 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
     acmm_core::check::check(&acmm_core::check::CheckInput {
         index: s.index.as_ref(),
         game: s.settings.game_source.as_ref(),
+        romfs: s.settings.romfs.as_deref(),
         mods: &mods,
         output: output.as_deref(),
         perf_on: s.settings.perf.enabled,

@@ -13,3 +13,4 @@ pub mod package;
 pub mod perf;
 pub mod rdb;
 pub mod share;
+pub mod video;

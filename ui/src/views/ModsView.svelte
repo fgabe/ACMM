@@ -246,7 +246,7 @@
           <tr>
             <th class="c-grip"><span class="sr-only">Drag</span></th>
             <th class="c-on">On</th>
-            <th class="c-pos">Priority</th>
+            <th class="c-pos" title="0 wins every conflict; new mods go to the bottom">Priority</th>
             <th>Name</th>
             <th class="c-ver">Version</th>
             <th class="c-cat">Category</th>
@@ -284,7 +284,7 @@
                   }}>{#if m.enabled}<Icon name="check" size={12} stroke={3.4} />{/if}</button
                 >
               </td>
-              <td class="c-pos mono muted">{i + 1}</td>
+              <td class="c-pos mono muted">{i}</td>
               <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1 && m.parts}<span class="badge-opt" title={m.options.filter((_, i) => m.parts_on[i]).join(', ')}>{partsOn(m)}/{m.options.length} parts</span>{:else if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
               <td class="c-ver mono soft truncate">{m.version || '—'}</td>
               <td class="c-cat soft truncate">{m.category || '—'}</td>
