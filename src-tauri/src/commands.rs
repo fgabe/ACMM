@@ -604,10 +604,24 @@ pub fn remove_mod(app: AppHandle, state: State<'_, AppState>, id: String) -> Cmd
 pub fn update_meta(app: AppHandle, state: State<'_, AppState>, id: String, meta: ModMeta) -> CmdResult<()> {
     let mut s = state.lock();
     let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
-    // Keep fields the editor doesn't show.
-    let keep = (m.meta.preview.clone(), m.meta.source.clone(), m.meta.installed_at);
-    m.meta = meta;
-    (m.meta.preview, m.meta.source, m.meta.installed_at) = keep;
+    // Only the fields the editor shows; options, GameBanana link, preview etc. stay.
+    m.meta.name = meta.name;
+    m.meta.version = meta.version;
+    m.meta.author = meta.author;
+    m.meta.category = meta.category;
+    m.meta.url = meta.url;
+    m.meta.description = meta.description;
+    m.save_meta().map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_category(app: AppHandle, state: State<'_, AppState>, id: String, category: String) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    m.meta.category = category.trim().to_string();
     m.save_meta().map_err(|e| format!("{e:#}"))?;
     drop(s);
     changed(&app);
@@ -801,6 +815,7 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
         if !text.is_empty() {
             prepared.meta.description = text;
         }
+        prepared.meta.category = aocmm_core::category::guess(&prepared.meta.name, &prepared.meta.description, None);
         if let Some(img) = page.images.first() {
             let img_path = dir.join("preview.jpg");
             if img_path.is_file() || gb::download_image(&img.large, &img_path).is_ok() {

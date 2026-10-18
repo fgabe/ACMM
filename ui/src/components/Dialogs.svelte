@@ -112,7 +112,7 @@
         <label for="in-author">Author</label>
         <input id="in-author" class="field" bind:value={install.meta.author} />
         <label for="in-cat">Category</label>
-        <input id="in-cat" class="field" bind:value={install.meta.category} placeholder="Costumes, Weapons, Performance…" />
+        <input id="in-cat" class="field" list="cat-list" bind:value={install.meta.category} placeholder="Costumes, Weapons, Performance…" />
         <label for="in-url">Link</label>
         <input id="in-url" class="field" bind:value={install.meta.url} placeholder="https://gamebanana.com/mods/…" />
       </div>

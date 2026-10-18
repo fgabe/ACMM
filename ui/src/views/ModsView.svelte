@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, humanSize, type ModDetails, type ModMeta } from '../lib/api';
+  import { api, CATEGORIES, humanSize, type ModDetails, type ModMeta } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
@@ -289,7 +289,7 @@
               <label for="e-name">Name</label><input id="e-name" class="field" bind:value={editing.name} />
               <label for="e-ver">Version</label><input id="e-ver" class="field" bind:value={editing.version} />
               <label for="e-auth">Author</label><input id="e-auth" class="field" bind:value={editing.author} />
-              <label for="e-cat">Category</label><input id="e-cat" class="field" bind:value={editing.category} />
+              <label for="e-cat">Category</label><input id="e-cat" class="field" list="cat-list" bind:value={editing.category} />
               <label for="e-url">Link</label><input id="e-url" class="field" bind:value={editing.url} />
             </div>
             <label for="e-desc" class="eyebrow">Description</label>
@@ -318,7 +318,12 @@
             <dl>
               <dt>Version</dt><dd>{sel.version || '—'}</dd>
               <dt>Author</dt><dd class="truncate">{sel.author || '—'}</dd>
-              <dt>Category</dt><dd>{sel.category || '—'}</dd>
+              <dt><label for="cat-select">Category</label></dt>
+              <dd>
+                <select id="cat-select" class="cat-select" value={sel.category} onchange={(e) => store.run(() => api.setCategory(sel.id, e.currentTarget.value))}>
+                  {#each CATEGORIES.includes(sel.category) || !sel.category ? CATEGORIES : [sel.category, ...CATEGORIES] as c (c)}<option value={c}>{c}</option>{/each}
+                </select>
+              </dd>
               <dt>Size</dt><dd>{humanSize(sel.size)}</dd>
               <dt>Assets</dt><dd>{sel.assets}</dd>
               {#if isGb}<dt>Source</dt><dd>GameBanana</dd>{:else if sel.url}<dt>Link</dt><dd><a href={sel.url} onclick={(e) => { e.preventDefault(); act.openLink(sel.url); }}>Mod page</a></dd>{/if}
@@ -732,6 +737,19 @@
     text-decoration: underline dotted;
     text-underline-offset: 3px;
     cursor: pointer;
+  }
+  .cat-select {
+    margin: -3px 0 -3px -6px;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    cursor: pointer;
+    max-width: 100%;
+  }
+  .cat-select:hover {
+    border-color: var(--line);
+    background: var(--field);
   }
   .badge-upd,
   .badge-opt {

@@ -45,6 +45,7 @@ fn main() {
             commands::remove_mod,
             commands::update_meta,
             commands::set_preview_image,
+            commands::set_category,
             commands::set_option,
             commands::remove_option,
             commands::gb_list,

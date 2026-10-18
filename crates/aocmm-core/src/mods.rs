@@ -143,7 +143,12 @@ pub fn load_library() -> Vec<InstalledMod> {
         let id = entry.file_name().to_string_lossy().to_string();
         let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
         let contents = scan_mod(&content_root(&dir, &meta));
-        mods.push(InstalledMod { id, dir, meta, contents });
+        let mut m = InstalledMod { id, dir, meta, contents };
+        if m.meta.category.is_empty() {
+            m.meta.category = super::category::guess(&m.meta.name, &m.meta.description, Some(&m.contents));
+            let _ = m.save_meta();
+        }
+        mods.push(m);
     }
     mods
 }
@@ -245,6 +250,7 @@ pub fn prepare_install(source: &Path) -> Result<PreparedInstall> {
     if let Some(text) = find_readme(&root) {
         meta.description = text;
     }
+    meta.category = super::category::guess(&meta.name, &meta.description, None);
     let preview = find_preview(&root);
     let prepared = PreparedInstall { source: source.to_path_buf(), candidates, meta, preview, temp };
     if prepared.candidates.is_empty() {
@@ -330,6 +336,10 @@ fn install_new(prepared: &PreparedInstall, cands: &[&Candidate], meta: ModMeta, 
             }
         }
         meta.installed_at = now_secs();
+        if meta.category.is_empty() {
+            let root = content_root(&dest, &meta);
+            meta.category = super::category::guess(&meta.name, &meta.description, Some(&scan_mod(&root)));
+        }
         if let Some(preview) = &prepared.preview {
             let ext = preview.extension().unwrap_or_default().to_string_lossy().to_lowercase();
             let name = format!("preview.{ext}");

@@ -132,6 +132,7 @@ export const api = {
   removeMod: (id: string) => invoke<void>('remove_mod', { id }),
   updateMeta: (id: string, meta: ModMeta) => invoke<void>('update_meta', { id, meta }),
   setPreviewImage: (id: string, path: string) => invoke<void>('set_preview_image', { id, path }),
+  setCategory: (id: string, category: string) => invoke<void>('set_category', { id, category }),
   getConflicts: () => invoke<Conflict[]>('get_conflicts'),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
@@ -142,6 +143,9 @@ export const api = {
   clearOutput: () => invoke<number>('clear_output'),
   openPath: (path: string) => invoke<void>('open_path', { path }),
 };
+
+/** Same list as aocmm-core's category::CATEGORIES. */
+export const CATEGORIES = ['Performance', 'Quality of life', 'Gameplay', 'Costumes', 'Weapons', 'Characters', 'Enemies', 'Audio', 'Interface', 'Other'];
 
 export function shortDate(ts: number): string {
   return ts ? new Date(ts * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';

@@ -6,6 +6,7 @@
   import Rail from './components/Rail.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import Toasts from './components/Toasts.svelte';
+  import { CATEGORIES } from './lib/api';
   import { store } from './lib/store.svelte';
   import ComingSoon from './views/ComingSoon.svelte';
   import BrowseView from './views/BrowseView.svelte';
@@ -54,6 +55,7 @@
     <div class="busy" role="status"><span class="spinner"></span>{store.download ? `Downloading ${store.download.file}… ${Math.round((store.download.received / Math.max(store.download.total, 1)) * 100)}%` : 'Preparing mod…'}</div>
   {/if}
   {#if store.conflictsOpen}<ConflictsDialog />{/if}
+  <datalist id="cat-list">{#each CATEGORIES as c (c)}<option value={c}></option>{/each}</datalist>
   <Dialogs />
   <Toasts />
 {/if}
