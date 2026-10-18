@@ -22,6 +22,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
 - Profiles (separate load orders and enabled sets)
 - Conflicts view showing which mod wins each overlapping asset or file
+- Pre-apply check: assets not in your game version, missing DLC, executable patches for another build,
+  packed data without its RDB, and other mods your emulator would load next to the merged one
 - Per-mod details: which RDBs it patches, which DLC it needs, assets not in your game version, preview image and info
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
@@ -76,6 +78,7 @@ aoc-mod-manager                      # start the GUI
 aoc-mod-manager list                 # list mods in the current profile
 aoc-mod-manager install <zip|7z|dir> # install a mod
 aoc-mod-manager merge [--profile P]  # merge with the settings saved by the GUI
+aoc-mod-manager check                # report problems with the enabled mods
 aoc-mod-manager check-dump <romfs>   # verify the RDB reader/writer against your dump
 aoc-mod-manager extract-asset <ktid>... [--out DIR]   # extract original game assets
 aoc-mod-manager game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files

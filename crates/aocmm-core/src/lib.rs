@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod category;
+pub mod check;
 pub mod config;
 pub mod exefs;
 pub mod gamebanana;

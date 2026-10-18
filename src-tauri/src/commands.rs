@@ -848,6 +848,22 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
     Ok(register_pending(&app, prepared, Some(ctx)))
 }
 
+// ---------- pre-apply check ----------
+
+#[tauri::command]
+pub fn check_mods(state: State<'_, AppState>) -> Vec<aocmm_core::check::Issue> {
+    let s = state.lock();
+    let mods = s.enabled_mods();
+    let output = s.settings.merged_output();
+    aocmm_core::check::check(&aocmm_core::check::CheckInput {
+        index: s.index.as_ref(),
+        game: s.settings.game_source.as_ref(),
+        mods: &mods,
+        output: output.as_deref(),
+        perf_on: s.settings.perf.enabled,
+    })
+}
+
 // ---------- extracting game assets ----------
 
 #[derive(Serialize)]

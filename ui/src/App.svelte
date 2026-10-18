@@ -1,6 +1,7 @@
 <script lang="ts">
   import BottomPanel from './components/BottomPanel.svelte';
   import ConflictsDialog from './components/ConflictsDialog.svelte';
+  import CheckDialog from './components/CheckDialog.svelte';
   import ExtractDialog from './components/ExtractDialog.svelte';
   import Dialogs from './components/Dialogs.svelte';
   import MenuBar from './components/MenuBar.svelte';
@@ -57,6 +58,7 @@
   {/if}
   {#if store.conflictsOpen}<ConflictsDialog />{/if}
   {#if store.extractOpen}<ExtractDialog />{/if}
+  {#if store.check}<CheckDialog />{/if}
   <datalist id="cat-list">{#each CATEGORIES as c (c)}<option value={c}></option>{/each}</datalist>
   <Dialogs />
   <Toasts />

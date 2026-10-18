@@ -53,6 +53,7 @@ fn main() {
             commands::gb_install,
             commands::get_conflicts,
             commands::extract_assets,
+            commands::check_mods,
             commands::mod_asset_ids,
             commands::update_settings,
             commands::set_romfs,

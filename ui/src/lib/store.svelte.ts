@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { api, type DownloadProgress, type InstallPreview, type InstallTarget, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
+import { api, type Issue, type DownloadProgress, type InstallPreview, type InstallTarget, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
 
 export type View = 'mods' | 'browse' | 'performance' | 'settings';
 export type Toast = { id: number; kind: 'ok' | 'warn' | 'error'; text: string };
@@ -32,6 +32,8 @@ class Store {
   browseFocus = $state<number | null>(null);
   conflictsOpen = $state(false);
   extractOpen = $state(false);
+  /** Result of a mod check; `forApply` when it interrupted an Apply. */
+  check = $state<{ issues: Issue[]; forApply: boolean } | null>(null);
   /** Asset ids to pre-fill the Extract dialog with. */
   extractPreset = $state<string[]>([]);
   private queue: string[] = [];
@@ -182,7 +184,20 @@ class Store {
     return this.installBusy > 0 || this.queue.length > 0;
   }
 
-  async apply() {
+  /** Run the mod check and show the results. */
+  async runCheck() {
+    const issues = await this.run(() => api.checkMods());
+    if (issues) this.check = { issues, forApply: false };
+  }
+
+  async apply(skipCheck = false) {
+    if (!skipCheck && this.snap?.settings.romfs && this.snap.merged_output) {
+      const issues = await this.run(() => api.checkMods());
+      if (issues?.some((i) => i.severity !== 'info')) {
+        this.check = { issues, forApply: true };
+        return;
+      }
+    }
     if (!this.snap?.settings.romfs) {
       this.toast('error', 'Set your game files in Settings first.');
       this.view = 'settings';

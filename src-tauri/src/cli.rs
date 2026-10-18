@@ -13,6 +13,7 @@ Commands:
   list                         List installed mods in the current profile
   install <zip|7z|folder>      Install a mod (first option if there are several)
   merge [--profile NAME]       Merge enabled mods into the configured output folder
+  check                        Report problems with the enabled mods and setup
   check-dump <romfs>           Verify every RDB in a game dump parses and re-saves identically
   extract-asset <ktid>... [--out DIR]
                                Extract original game assets (from your configured game files)
@@ -37,6 +38,7 @@ pub fn run(args: &[String]) -> i32 {
         "install" => install(args.get(1)),
         "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
         "check-dump" => check_dump(args.get(1)),
+        "check" => check(),
         "game-files" => game_files(&args[1..]),
         "extract-asset" => extract_asset(&args[1..]),
         "help" | "-h" | "--help" => {
@@ -265,6 +267,28 @@ fn extract_asset(args: &[String]) -> anyhow::Result<()> {
     }
     for p in assets::write_assets(&ok, &out)? {
         println!("wrote {}", p.display());
+    }
+    Ok(())
+}
+
+fn check() -> anyhow::Result<()> {
+    let settings = config::Settings::load();
+    let index = settings.romfs.as_ref().and_then(|r| GameIndex::load_or_build(r, false, &mut |s| println!("{s}")).ok());
+    let mods: Vec<_> = library_in_profile(&settings, &settings.current_profile)?.into_iter().filter(|(_, e)| *e).map(|(m, _)| m).collect();
+    let refs: Vec<&mods::InstalledMod> = mods.iter().collect();
+    let output = settings.merged_output();
+    let issues = aocmm_core::check::check(&aocmm_core::check::CheckInput {
+        index: index.as_ref(),
+        game: settings.game_source.as_ref(),
+        mods: &refs,
+        output: output.as_deref(),
+        perf_on: settings.perf.enabled,
+    });
+    if issues.is_empty() {
+        println!("No problems found.");
+    }
+    for i in issues {
+        println!("[{:?}] {}{}: {}", i.severity, i.mod_name.map(|n| format!("{n} — ")).unwrap_or_default(), i.title, i.detail);
     }
     Ok(())
 }
