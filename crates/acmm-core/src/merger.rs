@@ -19,6 +19,10 @@ use super::mods::InstalledMod;
 use super::rdb::{unwrap_idrk, Rdb, RdbEntry};
 
 pub const MANIFEST_FILE: &str = ".acmm-manifest.json";
+/// On a Switch SD card, executable patches go to `atmosphere/exefs_patches/ACMM/`, which is
+/// two levels up from the title folder. Manifest entries outside the title folder must
+/// start with exactly this.
+const ATMOSPHERE_PATCHES: &str = "../../exefs_patches/ACMM/";
 /// Name used before the app was called ACMM.
 const OLD_MANIFEST_FILE: &str = ".aocmm-manifest.json";
 
@@ -300,6 +304,7 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
     }
 
     // ---- 9. Executable patches, combined per executable.
+    let console = super::config::atmosphere_root(out).is_some();
     let mut by_build: BTreeMap<String, super::exefs::Combined> = BTreeMap::new();
     for (build, label, writes) in &job.perf {
         by_build.entry(build.clone()).or_default().add(&format!("Performance panel: {label}"), writes.clone());
@@ -324,11 +329,16 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
         if combined.is_empty() {
             continue;
         }
-        let short: String = build.chars().take(16).collect();
-        let rel = format!("exefs/acmm_{short}.pchtxt");
+        // Emulators read text patches from the mod; Atmosphere wants IPS files by build id.
+        let (rel, data) = if console {
+            (format!("{ATMOSPHERE_PATCHES}{}.ips", build.to_ascii_uppercase()), combined.to_ips32())
+        } else {
+            let short: String = build.chars().take(16).collect();
+            (format!("exefs/acmm_{short}.pchtxt"), combined.to_pchtxt(build).into_bytes())
+        };
         let dest = out.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap())?;
-        std::fs::write(&dest, combined.to_pchtxt(build))?;
+        std::fs::write(&dest, data)?;
         written.push(rel);
         patch_count += combined.sections.len();
     }
@@ -412,6 +422,11 @@ pub fn clear_output(out: &Path) -> Result<Option<usize>> {
     }
     let old: Manifest = super::config::read_json(&manifest_path)?;
     for rel in &old.files {
+        // Only files inside the output, or our own Atmosphere patch folder, are ever removed.
+        let inside = rel.strip_prefix(ATMOSPHERE_PATCHES).unwrap_or(rel);
+        if inside.split(['/', '\\']).any(|c| c == "..") || Path::new(inside).is_absolute() {
+            continue;
+        }
         let p = out.join(rel);
         if p.is_file() {
             std::fs::remove_file(&p).with_context(|| format!("removing old {}", p.display()))?;
@@ -420,6 +435,7 @@ pub fn clear_output(out: &Path) -> Result<Option<usize>> {
     for top in ["romfs", "exefs", "cheats"] {
         prune_empty_dirs(&out.join(top));
     }
+    let _ = std::fs::remove_dir(out.join(ATMOSPHERE_PATCHES));
     std::fs::remove_file(&manifest_path)?;
     // Drop the merged folder itself if nothing else is left in it.
     let _ = std::fs::remove_dir(out);

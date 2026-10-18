@@ -240,7 +240,9 @@ fn resolution_writes(template: &[Write], width: u32, height: u32) -> Result<Vec<
 pub type Generated = Vec<(String, String, Vec<Write>)>;
 
 /// Build the patches for the current settings, downloading sources as needed.
-pub fn generate(s: &PerfSettings, log: &mut dyn FnMut(String)) -> Result<Generated> {
+/// `console`: the output is a real Switch, where the 60 FPS patch can't run (its added code
+/// sits in read-only data, which the console won't execute), so it's left out.
+pub fn generate(s: &PerfSettings, console: bool, log: &mut dyn FnMut(String)) -> Result<Generated> {
     let mut out: Generated = Vec::new();
     if !s.enabled {
         return Ok(out);
@@ -302,7 +304,10 @@ pub fn generate(s: &PerfSettings, log: &mut dyn FnMut(String)) -> Result<Generat
         }
         push("Longer draw distance and better shadows", improved);
     }
-    if s.fps60 {
+    if s.fps60 && console {
+        log("60 FPS left out: it only works on emulators (it crashes a real Switch)".into());
+    }
+    if s.fps60 && !console {
         let mut fps = load_source(Source::Fps, log)?;
         if !s.dynamic_fps {
             for p in &mut fps {
@@ -370,7 +375,8 @@ mod tests {
             far_draw: true,
             ..Default::default()
         };
-        let g = generate(&s, &mut |m| eprintln!("{m}")).unwrap();
+        let g = generate(&s, false, &mut |m| eprintln!("{m}")).unwrap();
+        assert!(!generate(&s, true, &mut |_| {}).unwrap().iter().any(|(_, l, _)| l.starts_with("60 FPS")), "no 60 FPS on console");
         let labels: Vec<&str> = g.iter().map(|(_, l, _)| l.as_str()).collect();
         assert!(labels.iter().any(|l| l.starts_with("Resolution 2560")), "{labels:?}");
         assert!(labels.iter().any(|l| l.starts_with("60 FPS")));

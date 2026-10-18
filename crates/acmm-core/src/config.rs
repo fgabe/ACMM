@@ -106,6 +106,16 @@ impl Settings {
     }
 }
 
+/// The `atmosphere` folder when `out` is `…/atmosphere/contents/01002B00111A2000` on a
+/// Switch SD card; `None` for emulator outputs.
+pub fn atmosphere_root(out: &Path) -> Option<PathBuf> {
+    let title = out.file_name()?.to_string_lossy();
+    let contents = out.parent()?;
+    let atmosphere = contents.parent()?;
+    let is = |p: &Path, name: &str| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name));
+    (title.eq_ignore_ascii_case(TITLE_ID) && is(contents, "contents") && is(atmosphere, "atmosphere")).then(|| atmosphere.to_path_buf())
+}
+
 /// Accepts either the `romfs` folder itself or a folder containing it.
 pub fn resolve_romfs(path: &Path) -> Option<PathBuf> {
     [path.to_path_buf(), path.join("romfs")]

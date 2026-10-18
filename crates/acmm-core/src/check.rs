@@ -57,6 +57,8 @@ pub struct CheckInput<'a> {
     pub mods: &'a [&'a InstalledMod],
     pub output: Option<&'a Path>,
     pub perf_on: bool,
+    /// The Performance panel's 60 FPS patch is on.
+    pub perf_fps60: bool,
 }
 
 fn issue(severity: Severity, m: Option<&InstalledMod>, title: impl Into<String>, detail: impl Into<String>) -> Issue {
@@ -90,6 +92,14 @@ pub fn check(input: &CheckInput) -> Vec<Issue> {
 }
 
 fn setup(input: &CheckInput, out: &mut Vec<Issue>) {
+    if input.perf_fps60 && input.output.is_some_and(|o| super::config::atmosphere_root(o).is_some()) {
+        out.push(issue(
+            Severity::Warning,
+            None,
+            "60 FPS can't run on a real Switch",
+            "The 60 FPS patch only works on emulators: its added code sits where the console won't run code, so it crashes on launch. It's left out of this merge; resolution and graphics patches still apply.",
+        ));
+    }
     if input.index.is_none() {
         out.push(issue(Severity::Error, None, "Game files not ready", "Set your game files in Settings (or wait for them to finish loading).").fix(Fix::OpenSettings));
     }

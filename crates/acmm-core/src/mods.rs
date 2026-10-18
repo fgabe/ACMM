@@ -670,8 +670,6 @@ mod tests {
     #[test]
     fn options_lifecycle() {
         let tmp = std::env::temp_dir().join(format!("acmm-opt-{}", unique_suffix()));
-        // SAFETY: only this test reads ACMM_HOME.
-        unsafe { std::env::set_var("ACMM_HOME", tmp.join("home")) };
         let src = |name: &str, ktid: &str| {
             let d = tmp.join("src").join(name);
             std::fs::create_dir_all(d.join("romfs/asset/data")).unwrap();
@@ -706,6 +704,7 @@ mod tests {
         m.remove_option(0).unwrap();
         assert_eq!(m.meta.options.len(), 1);
         assert!(m.remove_option(0).is_err(), "the last option can't be removed");
+        remove_mod(&m).unwrap();
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

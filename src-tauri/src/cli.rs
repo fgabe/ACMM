@@ -117,7 +117,7 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let perf = acmm_core::perf::generate(&settings.perf, &mut |s| println!("{s}"))?;
+    let perf = acmm_core::perf::generate(&settings.perf, config::atmosphere_root(&output).is_some(), &mut |s| println!("{s}"))?;
     let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
@@ -286,6 +286,7 @@ fn check() -> anyhow::Result<()> {
         mods: &refs,
         output: output.as_deref(),
         perf_on: settings.perf.enabled,
+        perf_fps60: settings.perf.enabled && settings.perf.fps60,
     });
     if issues.is_empty() {
         println!("No problems found.");

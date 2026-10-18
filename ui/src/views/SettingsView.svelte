@@ -174,7 +174,7 @@
         </label>
         <input class="field" style="width: 240px" bind:value={mergedName} disabled={!s?.output_subfolder} onblur={saveName} onkeydown={(e) => e.key === 'Enter' && saveName()} aria-label="Merged mod folder name" />
       </div>
-      <p class="muted small">Emulators need their own folder per mod; Atmosphere on a real Switch does not.</p>
+      <p class="muted small">Emulators need their own folder per mod; Atmosphere on a real Switch does not. On an SD card, executable patches go to <span class="mono">atmosphere/exefs_patches/ACMM/</span> as IPS files.</p>
       <div class="row">
         <span class="muted nowrap">Merged mod goes to</span>
         <span class="path mono truncate" class:unset={!snap?.merged_output} title={snap?.merged_output ?? ''}>{snap?.merged_output ?? 'Not set'}</span>

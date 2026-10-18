@@ -45,7 +45,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
   packed data without its RDB, and other mods your emulator would load next to the merged one
 - Per-mod details: which RDBs it patches, which DLC it needs, assets not in your game version, preview image and info
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
-  or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
+  or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`, executable patches as IPS in
+  `atmosphere/exefs_patches/ACMM/`; the 60 FPS patch is emulator-only)
 - Safe output: only files written by the last merge are ever removed (tracked in `.acmm-manifest.json`)
 - Package a mod for sharing: a clean zip in the standard mergeable layout (variants as options) with its info,
   preview and a README, plus an optional ready-to-play zip for people without ACMM

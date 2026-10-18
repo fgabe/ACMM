@@ -821,6 +821,7 @@ pub fn check_one_mod(state: State<'_, AppState>, id: String) -> CmdResult<Vec<ac
         mods: &[m],
         output: None,
         perf_on: false,
+        perf_fps60: false,
     });
     // Setup problems (like "no output folder") don't matter for packaging.
     Ok(issues.into_iter().filter(|i| i.mod_id.is_some()).collect())
@@ -992,6 +993,7 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
         mods: &mods,
         output: output.as_deref(),
         perf_on: s.settings.perf.enabled,
+        perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60,
     })
 }
 
@@ -1390,7 +1392,8 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                 Some(i) => Ok(i),
                 None => GameIndex::load_or_build(&romfs, false, &mut |m| log(&app_log, Level::Info, m)),
             };
-            let perf_patches = acmm_core::perf::generate(&perf, &mut |m| log(&app_log, Level::Info, m));
+            let console = config::atmosphere_root(&output).is_some();
+            let perf_patches = acmm_core::perf::generate(&perf, console, &mut |m| log(&app_log, Level::Info, m));
             match (index, perf_patches) {
                 (Ok(index), Ok(perf)) => merger::run(MergeJob { index, output, mods, perf }, tx),
                 (_, Err(e)) => {

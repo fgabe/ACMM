@@ -39,6 +39,8 @@
 
   const perf = $derived(store.snap?.settings.perf);
   const game = $derived(store.snap?.settings.game_source);
+  /** Output is a Switch SD card (Atmosphere), where the 60 FPS patch can't run. */
+  const onSwitch = $derived(/atmosphere[\\/]contents[\\/]01002b00111a2000[\\/]?$/i.test(store.snap?.merged_output ?? ''));
   const buildMatch = $derived(game?.build_id ? game.build_id.toUpperCase() === PERF_BUILD : null);
   let customW = $state('1920');
   let customH = $state('1080');
@@ -82,7 +84,7 @@
   const lines = $derived.by(() => {
     if (!perf) return [];
     const out: string[] = [];
-    out.push(`fps        ${perf.fps60 ? `60 (cutscenes 30)${perf.dynamic_fps ? ', dynamic' : ''}` : 'game default (30)'}`);
+    out.push(`fps        ${perf.fps60 && !onSwitch ? `60 (cutscenes 30)${perf.dynamic_fps ? ', dynamic' : ''}` : 'game default (30)'}`);
     out.push(`docked     ${perf.resolution ? `${perf.resolution[0]}×${perf.resolution[1]}` : 'game default'}`);
     if (perf.wide_hud) out.push('hud        21:9 fix');
     const g = GRAPHICS.filter((x) => perf[x.key]).map((x) => x.short);
@@ -105,9 +107,9 @@
     if (!perf?.enabled) return [];
     const out: string[] = [];
     const pixels = perf.resolution ? perf.resolution[0] * perf.resolution[1] : 0;
-    if (perf.fps60)
+    if (perf.fps60 && !onSwitch)
       out.push("If your PC can't hold 60 FPS, the game runs in slow motion rather than dropping frames. Use 30 if that happens.");
-    if (perf.fps60) out.push('Flurry Rush can freeze for a second after the second hit with the 60 FPS patch.');
+    if (perf.fps60 && !onSwitch) out.push('Flurry Rush can freeze for a second after the second hit with the 60 FPS patch.');
     if (pixels > 1920 * 1080 || perf.far_draw)
       out.push('The blood moon cutscene in "All Hyrule, United" can crash at high resolution or with longer draw distance. Set your emulator\'s memory layout to 8 GB, or lower these for that mission.');
     if (perf.far_draw) out.push('Eden can draw lines along the bottom and right edges with longer draw distance. Turn it off if you see them.');
@@ -160,8 +162,11 @@
         <div class="g-head"><h2>Frame rate</h2><span class="muted small">CPU cost rises with FPS</span></div>
         <div class="seg" role="radiogroup" aria-label="Frame rate">
           <button role="radio" aria-checked={!perf.fps60} class:on={!perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: false })}>30 (default)</button>
-          <button role="radio" aria-checked={perf.fps60} class:on={perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: true })}>60 · cutscenes 30</button>
+          <button role="radio" aria-checked={perf.fps60} class:on={perf.fps60} disabled={!perf.enabled || onSwitch} onclick={() => update({ fps60: true })}>60 · cutscenes 30</button>
         </div>
+        {#if onSwitch}
+          <p class="muted small">60 FPS only works on emulators: on a real Switch the patch crashes the game, so it's never written to your SD card.</p>
+        {/if}
         {#if perf.fps60}
           <label class="check-row">
             <input type="checkbox" checked={perf.dynamic_fps} disabled={!perf.enabled} onchange={(e) => update({ dynamic_fps: e.currentTarget.checked })} />
@@ -208,7 +213,11 @@
     <aside class="summary" aria-label="Summary">
       <div class="eyebrow">What gets written</div>
       <pre class="code mono">{perf.enabled ? lines.join('\n') : 'nothing (panel off)'}</pre>
-      <p class="soft small">One combined patch file in the merged mod's <span class="mono">exefs</span> folder, merged with any other executable patches from your mods. Yuzu forks and Ryujinx read it directly.</p>
+      {#if onSwitch}
+        <p class="soft small">One IPS patch in <span class="mono">atmosphere/exefs_patches/ACMM/</span> on your SD card, merged with any other executable patches from your mods.</p>
+      {:else}
+        <p class="soft small">One combined patch file in the merged mod's <span class="mono">exefs</span> folder, merged with any other executable patches from your mods. Yuzu forks and Ryujinx read it directly.</p>
+      {/if}
       <div class="notice"><strong>Emulator tip:</strong> keep the emulator's resolution scale at 1× when this sets the resolution, otherwise both multiply.</div>
       {#if known.length}
         <div class="known">

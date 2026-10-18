@@ -137,6 +137,26 @@ impl Combined {
         self.sections.is_empty()
     }
 
+    /// Render as an IPS32 patch for Atmosphere (`exefs_patches/<name>/<build id>.ips`).
+    /// Offsets count from the start of the NSO, header included, like ours.
+    pub fn to_ips32(&self) -> Vec<u8> {
+        let mut writes: Vec<&Write> = self.sections.iter().flat_map(|(_, w)| w).collect();
+        writes.sort_by_key(|w| w.offset);
+        let mut out = b"IPS32".to_vec();
+        for w in writes {
+            for (i, chunk) in w.bytes.chunks(0xFFFF).enumerate() {
+                let offset = w.offset + (i * 0xFFFF) as u32;
+                // A record can't start at the bytes that spell the end marker.
+                debug_assert_ne!(offset, u32::from_be_bytes(*b"EEOF"));
+                out.extend_from_slice(&offset.to_be_bytes());
+                out.extend_from_slice(&(chunk.len() as u16).to_be_bytes());
+                out.extend_from_slice(chunk);
+            }
+        }
+        out.extend_from_slice(b"EEOF");
+        out
+    }
+
     /// Render as one `.pchtxt` with a block per source.
     pub fn to_pchtxt(&self, build_id: &str) -> String {
         let mut s = String::new();
@@ -178,6 +198,21 @@ mod tests {
         assert_eq!(w[0].offset, 0x8d94d0 + 0x100);
         assert_eq!(w[0].bytes, vec![0x08, 0xF0, 0x80, 0xD2]);
         assert_eq!(w[1].comment, "height");
+    }
+
+    #[test]
+    fn writes_ips32() {
+        let a = Pchtxt::parse(RES_1080).unwrap().by_build.into_values().next().unwrap();
+        let mut c = Combined::default();
+        c.add("Resolution", a);
+        let ips = c.to_ips32();
+        assert_eq!(&ips[..5], b"IPS32");
+        assert_eq!(&ips[ips.len() - 4..], b"EEOF");
+        // First record: offset 0x8d94d0 + 0x100 header, 4 bytes, the MOVZ.
+        assert_eq!(&ips[5..9], &(0x8d95d0u32).to_be_bytes());
+        assert_eq!(&ips[9..11], &[0, 4]);
+        assert_eq!(&ips[11..15], &[0x08, 0xF0, 0x80, 0xD2]);
+        assert_eq!(ips.len(), 5 + 2 * (4 + 2 + 4) + 4);
     }
 
     #[test]
