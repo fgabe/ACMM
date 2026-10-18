@@ -119,6 +119,7 @@ export type GbPage = {
   installed: ExistingMod[];
   update: boolean;
 };
+export type LauncherStatus = { supported: boolean; installed: boolean; current: boolean; system: boolean; path: string | null };
 export type Fix =
   | { kind: 'disable_mod' }
   | { kind: 'uninstall' }
@@ -184,6 +185,9 @@ export const api = {
   importProfile: (source: string, name: string, applyPerf: boolean) => invoke<string>('import_profile', { source, name, applyPerf }),
   importAndDisable: (dir: string, folders: string[]) => invoke<string>('import_and_disable', { dir, folders }),
   splitOptions: (id: string) => invoke<number>('split_options', { id }),
+  launcherStatus: () => invoke<LauncherStatus>('launcher_status'),
+  installLauncher: () => invoke<LauncherStatus>('install_launcher'),
+  removeLauncher: () => invoke<LauncherStatus>('remove_launcher'),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
   setPerf: (perf: PerfSettings) => invoke<void>('set_perf', { perf }),

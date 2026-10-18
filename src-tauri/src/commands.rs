@@ -1518,3 +1518,24 @@ pub fn open_path(path: String) -> CmdResult<()> {
     }
     tauri_plugin_opener::open_path(p, None::<&str>).map_err(err)
 }
+
+// ---------- app menu entry ----------
+
+#[tauri::command]
+pub fn launcher_status() -> crate::launcher::LauncherStatus {
+    crate::launcher::status()
+}
+
+#[tauri::command]
+pub fn install_launcher(app: AppHandle) -> CmdResult<crate::launcher::LauncherStatus> {
+    let path = crate::launcher::install().map_err(|e| format!("{e:#}"))?;
+    log(&app, Level::Success, format!("Added ACMM to the app menu ({})", path.display()));
+    Ok(crate::launcher::status())
+}
+
+#[tauri::command]
+pub fn remove_launcher(app: AppHandle) -> CmdResult<crate::launcher::LauncherStatus> {
+    crate::launcher::remove().map_err(|e| format!("{e:#}"))?;
+    log(&app, Level::Info, "Removed ACMM from the app menu");
+    Ok(crate::launcher::status())
+}

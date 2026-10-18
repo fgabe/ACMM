@@ -2,6 +2,7 @@
 
 mod cli;
 mod commands;
+mod launcher;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +25,7 @@ fn main() {
         .setup(|app| {
             commands::start_index(app.handle().clone());
             commands::start_update_check(app.handle().clone());
+            std::thread::spawn(launcher::refresh);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -62,6 +64,9 @@ fn main() {
             commands::import_profile,
             commands::import_and_disable,
             commands::split_options,
+            commands::launcher_status,
+            commands::install_launcher,
+            commands::remove_launcher,
             commands::mod_asset_ids,
             commands::update_settings,
             commands::set_romfs,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, type Emulator } from '../lib/api';
+  import { api, type Emulator, type LauncherStatus } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
@@ -13,6 +13,8 @@
   let keysPath = $state('');
   let mode = $state<'files' | 'dump' | null>(null);
   let reading = $state(false);
+  let launcher = $state<LauncherStatus | null>(null);
+  const isWindows = navigator.userAgent.includes('Windows');
 
   const snap = $derived(store.snap);
   const s = $derived(snap?.settings);
@@ -20,6 +22,7 @@
   $effect(() => {
     api.detectEmulators().then((e) => (emulators = e));
     api.detectDumps().then((d) => (dumps = d));
+    api.launcherStatus().then((l) => (launcher = l));
     api.detectGameFiles().then((h) => {
       hints = h;
       if (!keysPath) keysPath = h.keys[0] ?? '';
@@ -72,6 +75,19 @@
       const sep = sd.includes('\\') ? '\\' : '/';
       await store.run(() => api.updateSettings({ output_dir: [sd.replace(/[\\/]$/, ''), 'atmosphere', 'contents', TITLE_ID].join(sep), output_subfolder: false }));
     }
+  }
+
+  async function addLauncher() {
+    const l = await store.run(() => api.installLauncher());
+    if (l) {
+      launcher = l;
+      store.toast('ok', isWindows ? 'ACMM is in the Start menu' : 'ACMM is in your app menu');
+    }
+  }
+
+  async function removeLauncher() {
+    const l = await store.run(() => api.removeLauncher());
+    if (l) launcher = l;
   }
 
   function saveName() {
@@ -210,6 +226,32 @@
       </div>
     </section>
 
+    {#if launcher?.supported}
+      <section>
+        <h2>{isWindows ? 'Start menu' : 'App menu'}</h2>
+        {#if launcher.installed && launcher.current}
+          <div class="row">
+            <span class="ok-text"><Icon name="check" size={15} stroke={2.4} />ACMM is in your {isWindows ? 'Start menu' : 'app menu'}.</span>
+            <button class="btn" onclick={removeLauncher}>Remove</button>
+          </div>
+        {:else if launcher.installed}
+          <div class="row">
+            <span class="muted">The menu entry starts a different copy of ACMM.</span>
+            <button class="btn primary" onclick={addLauncher}>Point it to this copy</button>
+            <button class="btn" onclick={removeLauncher}>Remove</button>
+          </div>
+        {:else if launcher.system}
+          <p class="muted">ACMM's installer already added it to your app menu.</p>
+        {:else}
+          <div class="row">
+            <span class="muted">Start ACMM from your {isWindows ? 'Start menu' : 'app launcher'} like any other app.</span>
+            <button class="btn primary" onclick={addLauncher}><Icon name="plus" size={15} />Add ACMM to the {isWindows ? 'Start menu' : 'app menu'}</button>
+          </div>
+          {#if !isWindows}<p class="muted small">If you move the AppImage, ACMM updates the entry the next time you open it.</p>{/if}
+        {/if}
+      </section>
+    {/if}
+
     <section>
       <h2>Storage</h2>
       <div class="row">
@@ -262,6 +304,12 @@
   p {
     margin: 0;
     line-height: 1.5;
+  }
+  .ok-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ok);
   }
   .small {
     font-size: 12.5px;
