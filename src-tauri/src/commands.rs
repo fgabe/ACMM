@@ -223,7 +223,10 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
             let switched = s.profiles.applied_options.get(profile).map_or(0, |applied| {
                 enabled.iter().filter(|m| applied.get(&m.id).is_some_and(|&o| o != m.meta.active_option)).count()
             });
-            s.profiles.pending(profile) + switched
+            // Turning the panel off is a change; while it's on, any setting change is.
+            let applied = s.settings.applied_perf.as_ref();
+            let perf_changed = if s.settings.perf.enabled { applied != Some(&s.settings.perf) } else { applied.is_some_and(|p| p.enabled) };
+            s.profiles.pending(profile) + switched + usize::from(perf_changed)
         },
         merging: s.merging,
         index: IndexStatus {
@@ -851,6 +854,7 @@ pub fn get_conflicts(state: State<'_, AppState>) -> Vec<ConflictRow> {
             kind: match c.kind {
                 ConflictKind::Asset => "asset",
                 ConflictKind::Rdb => "rdb",
+                ConflictKind::Patch => "patch",
                 ConflictKind::File => "file",
             },
             key: c.key,
@@ -893,6 +897,16 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Settin
     if let Some(v) = patch.accent {
         s.settings.accent = v;
     }
+    s.save()?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_perf(app: AppHandle, state: State<'_, AppState>, perf: aocmm_core::perf::PerfSettings) -> CmdResult<()> {
+    let mut s = state.lock();
+    s.settings.perf = perf;
     s.save()?;
     drop(s);
     changed(&app);
@@ -996,7 +1010,7 @@ struct MergeDone {
 
 #[tauri::command]
 pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    let (romfs, output, mods, index, profile, order) = {
+    let (romfs, output, mods, index, profile, order, perf) = {
         let mut s = state.lock();
         if s.merging {
             return Err("A merge is already running".into());
@@ -1005,9 +1019,10 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
         let output = s.settings.merged_output().ok_or("Choose where to put the merged mod in Settings first.")?;
         let mods: Vec<InstalledMod> = s.enabled_mods().into_iter().cloned().collect();
         s.merging = true;
-        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone())
+        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone(), s.settings.perf.clone())
     };
     changed(&app);
+    let perf_applied = perf.clone();
     std::thread::spawn(move || {
         let (tx, rx) = crossbeam_channel::unbounded();
         let app_log = app.clone();
@@ -1016,9 +1031,15 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                 Some(i) => Ok(i),
                 None => GameIndex::load_or_build(&romfs, false, &mut |m| log(&app_log, Level::Info, m)),
             };
-            match index {
-                Ok(index) => merger::run(MergeJob { index, output, mods }, tx),
-                Err(e) => {
+            let perf_patches = aocmm_core::perf::generate(&perf, &mut |m| log(&app_log, Level::Info, m));
+            match (index, perf_patches) {
+                (Ok(index), Ok(perf)) => merger::run(MergeJob { index, output, mods, perf }, tx),
+                (_, Err(e)) => {
+                    let msg = format!("Performance panel: {e:#}");
+                    let _ = tx.send(Event::Log(Level::Error, msg.clone()));
+                    let _ = tx.send(Event::Done(Err(msg)));
+                }
+                (Err(e), _) => {
                     let _ = tx.send(Event::Log(Level::Error, format!("{e:#}")));
                     let _ = tx.send(Event::Done(Err(format!("{e:#}"))));
                 }
@@ -1047,6 +1068,8 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                             let options = s.library.iter().map(|m| (m.id.clone(), m.meta.active_option)).collect();
                             s.profiles.applied_options.insert(profile.clone(), options);
                             s.profiles.applied.insert(profile.clone(), order.clone());
+                            s.settings.applied_perf = Some(perf_applied.clone());
+                            let _ = s.settings.save();
                             let _ = s.profiles.save();
                         }
                     }

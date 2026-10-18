@@ -106,7 +106,8 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let job = merger::MergeJob { index, output, mods };
+    let perf = aocmm_core::perf::generate(&settings.perf, &mut |s| println!("{s}"))?;
+    let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
     for ev in rx {

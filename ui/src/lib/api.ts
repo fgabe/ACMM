@@ -8,7 +8,21 @@ export type Settings = {
   current_profile: string;
   dark_mode: boolean;
   accent: string;
+  perf: PerfSettings;
+  applied_perf: PerfSettings | null;
 };
+
+export type PerfSettings = {
+  enabled: boolean;
+  preset: string;
+  fps60: boolean;
+  resolution: [number, number] | null;
+  wide_hud: boolean;
+  quality: 'default' | 'sharper' | 'improved';
+};
+
+/** GameBanana pages the Performance panel is built from (aocmm-core perf::SOURCE_MODS). */
+export const PERF_SOURCE_MODS = [505372, 505375, 505373];
 
 export type ModRow = {
   id: string;
@@ -94,7 +108,7 @@ export type GbPage = {
 };
 export type DownloadProgress = { file: string; received: number; total: number } | null;
 export type LogLine = { level: 'info' | 'warn' | 'error' | 'success'; text: string };
-export type Conflict = { kind: 'asset' | 'rdb' | 'file'; key: string; winner: string; losers: string[] };
+export type Conflict = { kind: 'asset' | 'rdb' | 'patch' | 'file'; key: string; winner: string; losers: string[] };
 export type Emulator = { name: string; path: string; subfolder: boolean; exists: boolean };
 export type Progress = { fraction: number; message: string };
 export type MergeDone = { ok: boolean; message: string; warnings: number };
@@ -136,6 +150,7 @@ export const api = {
   getConflicts: () => invoke<Conflict[]>('get_conflicts'),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
+  setPerf: (perf: PerfSettings) => invoke<void>('set_perf', { perf }),
   reindex: () => invoke<void>('reindex'),
   detectEmulators: () => invoke<Emulator[]>('detect_emulators'),
   detectDumps: () => invoke<string[]>('detect_dumps'),

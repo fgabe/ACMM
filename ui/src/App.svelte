@@ -8,9 +8,9 @@
   import Toasts from './components/Toasts.svelte';
   import { CATEGORIES } from './lib/api';
   import { store } from './lib/store.svelte';
-  import ComingSoon from './views/ComingSoon.svelte';
   import BrowseView from './views/BrowseView.svelte';
   import ModsView from './views/ModsView.svelte';
+  import PerformanceView from './views/PerformanceView.svelte';
   import SettingsView from './views/SettingsView.svelte';
 
   let ready = $state(false);
@@ -41,7 +41,7 @@
         {:else if store.view === 'browse'}
           <BrowseView />
         {:else}
-          <ComingSoon title="Performance" body="FPS, resolution and graphics patches generated for your exact game version. Coming in the next update." />
+          <PerformanceView />
         {/if}
         <BottomPanel />
       </main>

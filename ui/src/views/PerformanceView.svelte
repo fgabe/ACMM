@@ -1,0 +1,463 @@
+<script lang="ts">
+  import { api, PERF_SOURCE_MODS, type PerfSettings } from '../lib/api';
+  import * as act from '../lib/actions';
+  import Icon from '../lib/Icon.svelte';
+  import { store } from '../lib/store.svelte';
+
+  type Preset = { id: string; label: string; note: string; values?: Omit<PerfSettings, 'enabled' | 'preset'> };
+  const PRESETS: Preset[] = [
+    { id: 'handheld', label: 'Handheld / Steam Deck', note: '30 FPS, 720p, sharper image', values: { fps60: false, resolution: [1280, 720], wide_hud: false, quality: 'sharper' } },
+    { id: 'balanced', label: 'Balanced', note: '60 FPS, 1080p, sharper image', values: { fps60: true, resolution: [1920, 1080], wide_hud: false, quality: 'sharper' } },
+    { id: 'high', label: 'High-end PC', note: '60 FPS, 1440p, improved quality', values: { fps60: true, resolution: [2560, 1440], wide_hud: false, quality: 'improved' } },
+    { id: 'custom', label: 'Custom', note: 'Your own settings' },
+  ];
+  const RESOLUTIONS: [string, [number, number] | null][] = [
+    ['Game default', null],
+    ['720p', [1280, 720]],
+    ['900p', [1600, 900]],
+    ['1080p', [1920, 1080]],
+    ['1440p', [2560, 1440]],
+    ['4K', [3840, 2160]],
+    ['21:9 1080', [2560, 1080]],
+    ['21:9 1440', [3440, 1440]],
+  ];
+
+  const perf = $derived(store.snap?.settings.perf);
+  let customW = $state('1920');
+  let customH = $state('1080');
+
+  $effect(() => {
+    if (perf?.resolution) {
+      customW = String(perf.resolution[0]);
+      customH = String(perf.resolution[1]);
+    }
+  });
+
+  const isWide = $derived(!!perf?.resolution && perf.resolution[0] / perf.resolution[1] > 2.1);
+  const resIndex = $derived(
+    perf ? RESOLUTIONS.findIndex(([, r]) => (r === null ? perf.resolution === null : !!perf.resolution && r[0] === perf.resolution[0] && r[1] === perf.resolution[1])) : -1,
+  );
+  const replacedMods = $derived(store.mods.filter((m) => m.enabled && m.gb_id !== null && PERF_SOURCE_MODS.includes(m.gb_id)));
+
+  function update(patch: Partial<PerfSettings>, custom = true) {
+    if (!perf) return;
+    const next: PerfSettings = { ...perf, ...patch, ...(custom ? { preset: 'custom' } : {}) };
+    // The 21:9 HUD fix only makes sense at a 21:9 size.
+    if (!next.resolution || next.resolution[0] / next.resolution[1] <= 2.1) next.wide_hud = false;
+    store.run(() => api.setPerf(next));
+  }
+
+  function applyPreset(p: Preset) {
+    if (p.values) update({ ...p.values, preset: p.id }, false);
+    else update({ preset: p.id }, false);
+  }
+
+  function setCustom() {
+    const w = parseInt(customW, 10);
+    const h = parseInt(customH, 10);
+    if (!(w >= 640 && w <= 7680 && h >= 360 && h <= 4320)) {
+      store.toast('error', 'Pick a width between 640 and 7680 and a height between 360 and 4320.');
+      return;
+    }
+    update({ resolution: [w, h] });
+  }
+
+  const lines = $derived.by(() => {
+    if (!perf) return [];
+    const out: string[] = [];
+    out.push(`fps        ${perf.fps60 ? '60 (cutscenes 30)' : 'game default (30)'}`);
+    out.push(`docked     ${perf.resolution ? `${perf.resolution[0]}×${perf.resolution[1]}` : 'game default'}`);
+    if (perf.wide_hud) out.push('hud        21:9 fix');
+    out.push(`graphics   ${{ default: 'game default', sharper: 'FXAA off, LOD bias', improved: 'improved quality' }[perf.quality]}`);
+    return out;
+  });
+</script>
+
+{#if perf}
+  <div class="toolbar">
+    <h1>Performance</h1>
+    <label class="switch-label">
+      <button
+        class="switch"
+        class:on={perf.enabled}
+        role="switch"
+        aria-checked={perf.enabled}
+        aria-label="Include performance patches in the merge"
+        onclick={() => update({ enabled: !perf.enabled }, false)}><span></span></button
+      >
+      Include in merge
+    </label>
+    <span class="target muted"><Icon name="check" size={14} stroke={2.4} />Patches for game version 1.3.0</span>
+  </div>
+
+  <div class="split" class:off={!perf.enabled}>
+    <section class="presets" aria-label="Presets">
+      <div class="eyebrow">Presets</div>
+      {#each PRESETS as p (p.id)}
+        <button class="preset" class:on={perf.preset === p.id} aria-pressed={perf.preset === p.id} disabled={!perf.enabled} onclick={() => applyPreset(p)}>
+          <span class="p-label">{p.label}</span>
+          <span class="muted small">{p.note}</span>
+        </button>
+      {/each}
+      <div class="spacer"></div>
+      <p class="muted small">Presets are starting points; they'll be tuned from real measurements.</p>
+    </section>
+
+    <section class="settings" aria-label="Settings">
+      {#if !perf.enabled}
+        <div class="notice">Turn on <strong>Include in merge</strong> to add these patches the next time you Apply.</div>
+      {/if}
+
+      <div class="group">
+        <div class="g-head"><h2>Frame rate</h2><span class="muted small">CPU cost rises with FPS</span></div>
+        <div class="seg" role="radiogroup" aria-label="Frame rate">
+          <button role="radio" aria-checked={!perf.fps60} class:on={!perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: false })}>30 (default)</button>
+          <button role="radio" aria-checked={perf.fps60} class:on={perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: true })}>60 · cutscenes 30</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head"><h2>Docked resolution</h2><span class="muted small">GPU cost rises with pixels</span></div>
+        <div class="seg wrap" role="radiogroup" aria-label="Resolution">
+          {#each RESOLUTIONS as [label, r], i (label)}
+            <button role="radio" aria-checked={resIndex === i} class:on={resIndex === i} disabled={!perf.enabled} onclick={() => update({ resolution: r })}>{label}</button>
+          {/each}
+        </div>
+        <div class="custom">
+          <label for="pf-w" class="muted">Custom</label>
+          <input id="pf-w" class="field mono" inputmode="numeric" bind:value={customW} disabled={!perf.enabled} aria-label="Width" />
+          <span class="muted">×</span>
+          <input id="pf-h" class="field mono" inputmode="numeric" bind:value={customH} disabled={!perf.enabled} aria-label="Height" onkeydown={(e) => e.key === 'Enter' && setCustom()} />
+          <button class="btn" disabled={!perf.enabled} onclick={setCustom}>Set</button>
+        </div>
+        {#if isWide}
+          <label class="check-row">
+            <input type="checkbox" checked={perf.wide_hud} disabled={!perf.enabled} onchange={(e) => update({ wide_hud: e.currentTarget.checked })} />
+            21:9 HUD fix <span class="muted small">(keeps the HUD in place; the minimap may shift a little)</span>
+          </label>
+        {/if}
+      </div>
+
+      <div class="group">
+        <div class="g-head"><h2>Graphics</h2></div>
+        <div class="choices" role="radiogroup" aria-label="Graphics quality">
+          {#each [['default', 'Game default', ''], ['sharper', 'Sharper image', 'FXAA off and a better LOD/mipmap bias. Slightly cheaper.'], ['improved', 'Improved quality', 'Longer draw distance, better LOD and shadows, FXAA off. Costs GPU.']] as [id, label, note] (id)}
+            <button role="radio" aria-checked={perf.quality === id} class="choice" class:on={perf.quality === id} disabled={!perf.enabled} onclick={() => update({ quality: id as PerfSettings['quality'] })}>
+              <span class="radio" aria-hidden="true"><span></span></span>
+              <span class="c-text"><span class="c-label">{label}</span>{#if note}<span class="muted small">{note}</span>{/if}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    </section>
+
+    <aside class="summary" aria-label="Summary">
+      <div class="eyebrow">What gets written</div>
+      <pre class="code mono">{perf.enabled ? lines.join('\n') : 'nothing (panel off)'}</pre>
+      <p class="soft small">One combined patch file in the merged mod's <span class="mono">exefs</span> folder, merged with any other executable patches from your mods. Yuzu forks and Ryujinx read it directly.</p>
+      <div class="notice"><strong>Emulator tip:</strong> keep the emulator's resolution scale at 1× when this sets the resolution, otherwise both multiply.</div>
+      {#if perf.enabled && replacedMods.length}
+        <div class="notice warn">
+          {replacedMods.map((m) => m.name).join(', ')} {replacedMods.length === 1 ? 'is' : 'are'} also installed. {replacedMods.length === 1 ? 'Its' : 'Their'} patches are left out of the merge while this panel is on, so nothing stacks.
+        </div>
+      {/if}
+      <div class="spacer"></div>
+      <p class="muted small credit">
+        Patches by Fl4sh_#9174, downloaded from
+        <a href="https://gamebanana.com/mods/505372" onclick={(e) => { e.preventDefault(); act.openLink('https://gamebanana.com/mods/505372'); }}>GameBanana</a>
+        the first time they're needed. The resolution patch is re-encoded for the size you pick.
+      </p>
+    </aside>
+  </div>
+{/if}
+
+<style>
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    min-height: 49px;
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .switch-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-weight: 600;
+  }
+  .switch {
+    width: 40px;
+    height: 22px;
+    padding: 2px;
+    border: 0;
+    border-radius: 11px;
+    background: var(--switch-off);
+    display: flex;
+    cursor: pointer;
+    transition: background var(--ease);
+  }
+  .switch span {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform var(--ease);
+  }
+  .switch.on {
+    background: var(--accent);
+  }
+  .switch.on span {
+    transform: translateX(18px);
+  }
+  .target {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .small {
+    font-size: 12.5px;
+  }
+  .soft {
+    color: var(--text-soft);
+  }
+  .split {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .presets {
+    flex: 0 0 250px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 14px;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    overflow: auto;
+  }
+  .preset {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 56px;
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--field);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--ease), background var(--ease);
+  }
+  .preset:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  .preset.on {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .preset:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .p-label {
+    font-weight: 700;
+  }
+  .spacer {
+    flex: 1;
+  }
+  p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  .settings {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    padding: var(--space-4) var(--space-5);
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .g-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .seg {
+    display: inline-flex;
+    align-self: flex-start;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .seg.wrap {
+    flex-wrap: wrap;
+  }
+  .seg button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-right: 1px solid var(--line);
+    background: transparent;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--ease);
+  }
+  .seg button:last-child {
+    border-right: 0;
+  }
+  .seg button:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .seg button.on {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .seg button:disabled {
+    cursor: default;
+  }
+  .custom {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .custom .field {
+    width: 76px;
+  }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+  }
+  .check-row input {
+    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+  }
+  .choices {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    max-width: 620px;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 48px;
+    padding: 8px var(--space-3);
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .choice + .choice {
+    border-top: 1px solid var(--line);
+  }
+  .choice:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .choice.on {
+    background: var(--accent-soft);
+  }
+  .choice:disabled {
+    cursor: default;
+  }
+  .radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .choice.on .radio {
+    border-color: var(--accent);
+  }
+  .choice.on .radio span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .c-text {
+    display: flex;
+    flex-direction: column;
+  }
+  .c-label {
+    font-weight: 600;
+  }
+  .split.off .settings .group {
+    opacity: 0.55;
+  }
+  .summary {
+    flex: 0 0 290px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: 14px;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
+    overflow: auto;
+  }
+  .code {
+    margin: 0;
+    padding: 10px;
+    border-radius: var(--radius);
+    background: var(--console);
+    border: 1px solid var(--line);
+    line-height: 1.8;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .notice {
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .notice.warn {
+    border-color: var(--warn-line);
+    color: var(--warn);
+  }
+  .credit a {
+    color: var(--accent);
+  }
+  @media (max-width: 1150px) {
+    .summary {
+      flex-basis: 240px;
+    }
+    .presets {
+      flex-basis: 210px;
+    }
+  }
+</style>

@@ -54,6 +54,7 @@ fn main() {
             commands::get_conflicts,
             commands::update_settings,
             commands::set_romfs,
+            commands::set_perf,
             commands::reindex,
             commands::detect_emulators,
             commands::detect_dumps,

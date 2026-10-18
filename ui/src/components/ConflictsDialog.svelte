@@ -11,13 +11,14 @@
     api.getConflicts().then((r) => (rows = r)).catch(() => (rows = []));
   });
 
-  const real = $derived(rows?.filter((r) => r.kind !== 'rdb') ?? []);
-  const merged = $derived(rows?.filter((r) => r.kind === 'rdb') ?? []);
-  const kindLabel = { asset: 'Asset', file: 'File', rdb: 'RDB' } as const;
+  const isMerged = (r: Conflict) => r.kind === 'rdb' || r.kind === 'patch';
+  const real = $derived(rows?.filter((r) => !isMerged(r)) ?? []);
+  const merged = $derived(rows?.filter(isMerged) ?? []);
+  const kindLabel = { asset: 'Asset', file: 'File', rdb: 'RDB', patch: 'Patch' } as const;
 </script>
 
 <Modal title="Conflicts" width={860} onclose={() => (store.conflictsOpen = false)}>
-  <p class="muted">When two enabled mods replace the same asset or file, the one higher in the load order wins. RDB files shipped by several mods are not a problem: they are rebuilt from your game files and merged.</p>
+  <p class="muted">When two enabled mods replace the same asset or file, the one higher in the load order wins. RDB files and executable patches shipped by several mods are merged, not overwritten; only patches that change the same bytes clash (see the Log after Apply).</p>
   <div class="body">
     {#if rows === null}
       <div class="empty"><span class="spinner"></span></div>
@@ -33,8 +34,8 @@
             <tr>
               <td class="c-kind"><span class="tag {c.kind}">{kindLabel[c.kind]}</span></td>
               <td class="mono truncate" title={c.key}>{c.key}</td>
-              <td class="truncate">{c.kind === 'rdb' ? 'merged' : c.winner}</td>
-              <td class="truncate muted">{c.kind === 'rdb' ? [c.winner, ...c.losers].join(', ') : c.losers.join(', ')}</td>
+              <td class="truncate">{isMerged(c) ? 'merged' : c.winner}</td>
+              <td class="truncate muted">{isMerged(c) ? [c.winner, ...c.losers].join(', ') : c.losers.join(', ')}</td>
             </tr>
           {/each}
         </tbody>
@@ -92,7 +93,8 @@
     border: 1px solid var(--warn-line);
     color: var(--warn);
   }
-  .tag.rdb {
+  .tag.rdb,
+  .tag.patch {
     border-color: var(--line);
     color: var(--ok);
   }

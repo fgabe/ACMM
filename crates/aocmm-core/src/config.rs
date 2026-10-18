@@ -16,6 +16,10 @@ pub fn app_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("AOCMM_HOME") {
         return PathBuf::from(dir);
     }
+    // Tests never touch the real data folder.
+    if cfg!(test) {
+        return std::env::temp_dir().join("aocmm-test-home");
+    }
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
         && exe_dir.join("portable.txt").exists() {
             return exe_dir.join("aocmm-data");
@@ -48,6 +52,9 @@ pub struct Settings {
     pub dark_mode: bool,
     /// Accent colour name used by the UI.
     pub accent: String,
+    pub perf: super::perf::PerfSettings,
+    /// Performance settings at the last successful Apply.
+    pub applied_perf: Option<super::perf::PerfSettings>,
 }
 
 impl Default for Settings {
@@ -60,6 +67,8 @@ impl Default for Settings {
             current_profile: DEFAULT_PROFILE.into(),
             dark_mode: true,
             accent: "malice".into(),
+            perf: Default::default(),
+            applied_perf: None,
         }
     }
 }

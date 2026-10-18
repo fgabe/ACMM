@@ -15,6 +15,10 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Mod options: downloads with several variants (720p / 1080p / 1440p…) install as one mod whose active
   option you can switch, and GameBanana updates replace the matching option in place
 - Imports mods already sitting in your emulator's mod folder
+- Performance panel: 60 FPS, any docked resolution (incl. 21:9) and graphics quality presets, built on
+  Fl4sh_#9174's patches (downloaded from GameBanana when needed, never bundled)
+- Executable patches (`exefs/*.pchtxt`) from several mods are combined per executable instead of
+  overwriting each other; clashing writes are reported
 - Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
 - Profiles (separate load orders and enabled sets)
 - Conflicts view showing which mod wins each overlapping asset or file
@@ -51,7 +55,8 @@ For each enabled mod, from highest to lowest priority:
 | `romfs/asset/data/0x????????.file` (raw, or already `IDRK`-wrapped) | The highest-priority version is re-wrapped with a header built from **your dump's** RDB entry, including the payload CRC32. That entry is switched to external/uncompressed in every RDB that lists the KTID. |
 | `romfs/asset/*.rdb` | Not copied. The RDB is rebuilt from your dump, and only entries the mod **adds** (new KTIDs) are carried over, so mods made for older game versions don't break anything. |
 | `romfs/asset/X.rdb.bin*` | That mod's `X.rdb` is used as the base for `X`, since its offsets point into the new `.bin`. |
-| Anything else in `romfs/` or `exefs/` | Copied as-is; the highest-priority mod wins. |
+| `exefs/*.pchtxt` | Parsed and combined into one patch per executable, with the Performance panel first. Writes to the same bytes keep the higher-priority one. |
+| Anything else in `romfs/`, `exefs/` or `cheats/` | Copied as-is; the highest-priority mod wins. |
 
 The writer reproduces the game's own external files byte for byte. `aoc-mod-manager check-dump <romfs>` verifies
 this against your dump.

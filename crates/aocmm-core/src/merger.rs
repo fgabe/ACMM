@@ -59,6 +59,8 @@ pub struct MergeJob {
     pub output: PathBuf,
     /// Enabled mods, highest priority first.
     pub mods: Vec<InstalledMod>,
+    /// Executable patches from the Performance panel; they outrank every mod.
+    pub perf: super::perf::Generated,
 }
 
 struct Ctx<'a> {
@@ -96,6 +98,9 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
     // ---- 1. Pick a winner for every key. Mods are highest priority first, so first one wins.
     let mut assets: BTreeMap<Ktid, (usize, PathBuf)> = BTreeMap::new();
     let mut files: BTreeMap<String, (usize, PathBuf)> = BTreeMap::new();
+    // Text patches for the executable, highest priority first; merged instead of copied.
+    let mut pchtxts: Vec<(String, PathBuf)> = Vec::new();
+    let perf_on = !job.perf.is_empty();
     for (mi, m) in job.mods.iter().enumerate() {
         for w in &m.contents.warnings {
             ctx.warn(format!("[{}] {w}", m.meta.name));
@@ -104,6 +109,14 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
             assets.entry(*k).or_insert((mi, p.clone()));
         }
         for (rel, p) in &m.contents.files {
+            if is_pchtxt(rel) {
+                // The Performance panel replaces the mods it is built from.
+                let from_perf_source = m.meta.gamebanana.as_ref().is_some_and(|g| super::perf::SOURCE_MODS.contains(&g.mod_id));
+                if !(perf_on && from_perf_source) {
+                    pchtxts.push((m.meta.name.clone(), p.clone()));
+                }
+                continue;
+            }
             files.entry(rel.clone()).or_insert((mi, p.clone()));
         }
         for (name, p) in &m.contents.rdbs {
@@ -279,6 +292,43 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
         written.push(rel.clone());
     }
 
+    // ---- 9. Executable patches, combined per executable.
+    let mut by_build: BTreeMap<String, super::exefs::Combined> = BTreeMap::new();
+    for (build, label, writes) in &job.perf {
+        by_build.entry(build.clone()).or_default().add(&format!("Performance panel: {label}"), writes.clone());
+    }
+    for (mod_name, path) in &pchtxts {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        match super::exefs::Pchtxt::parse(&text) {
+            Ok(p) => {
+                for (build, writes) in p.by_build {
+                    by_build.entry(build).or_default().add(mod_name, writes);
+                }
+            }
+            Err(e) => ctx.warn(format!("[{mod_name}] {}: not a valid patch file ({e:#}); skipped", path.file_name().unwrap_or_default().to_string_lossy())),
+        }
+    }
+    let mut patch_count = 0;
+    for (build, combined) in &by_build {
+        for (loser, winner, w) in &combined.dropped {
+            let addr = w.offset.saturating_sub(super::exefs::NSO_HEADER);
+            ctx.warn(format!("[{loser}] patch at {addr:08x} skipped: {winner} already patches it"));
+        }
+        if combined.is_empty() {
+            continue;
+        }
+        let short: String = build.chars().take(16).collect();
+        let rel = format!("exefs/aocmm_{short}.pchtxt");
+        let dest = out.join(&rel);
+        std::fs::create_dir_all(dest.parent().unwrap())?;
+        std::fs::write(&dest, combined.to_pchtxt(build))?;
+        written.push(rel);
+        patch_count += combined.sections.len();
+    }
+    if patch_count > 0 {
+        ctx.log(Level::Info, format!("Combined {patch_count} executable patch set(s)"));
+    }
+
     let manifest = Manifest {
         app: format!("AoC Mod Manager {}", env!("CARGO_PKG_VERSION")),
         created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
@@ -340,7 +390,7 @@ fn prepare_output(out: &Path, ctx: &mut Ctx) -> Result<()> {
 pub fn clear_output(out: &Path) -> Result<Option<usize>> {
     let manifest_path = out.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
-        if ["romfs", "exefs"].iter().any(|d| out.join(d).exists()) {
+        if ["romfs", "exefs", "cheats"].iter().any(|d| out.join(d).exists()) {
             bail!(
                 "{} already contains a romfs/exefs that wasn't made by AoC Mod Manager. \
                  Pick another output folder or merged mod name, or move those files away first.",
@@ -356,13 +406,17 @@ pub fn clear_output(out: &Path) -> Result<Option<usize>> {
             std::fs::remove_file(&p).with_context(|| format!("removing old {}", p.display()))?;
         }
     }
-    for top in ["romfs", "exefs"] {
+    for top in ["romfs", "exefs", "cheats"] {
         prune_empty_dirs(&out.join(top));
     }
     std::fs::remove_file(&manifest_path)?;
     // Drop the merged folder itself if nothing else is left in it.
     let _ = std::fs::remove_dir(out);
     Ok(Some(old.files.len()))
+}
+
+fn is_pchtxt(rel: &str) -> bool {
+    rel.starts_with("exefs/") && rel.to_ascii_lowercase().ends_with(".pchtxt")
 }
 
 fn prune_empty_dirs(dir: &Path) {
@@ -382,7 +436,10 @@ fn prune_empty_dirs(dir: &Path) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictKind {
     Asset,
+    /// Several mods ship this RDB; merged, not a real conflict.
     Rdb,
+    /// Several mods patch the executable; combined, only overlapping writes clash.
+    Patch,
     File,
 }
 
@@ -405,7 +462,8 @@ pub fn find_conflicts(mods: &[&InstalledMod]) -> Vec<Conflict> {
             by_key.entry((1, n.clone())).or_default().push(i);
         }
         for f in m.contents.files.keys() {
-            by_key.entry((2, f.clone())).or_default().push(i);
+            let kind = if is_pchtxt(f) { 3 } else { 2 };
+            by_key.entry((kind, f.clone())).or_default().push(i);
         }
     }
     by_key
@@ -415,6 +473,7 @@ pub fn find_conflicts(mods: &[&InstalledMod]) -> Vec<Conflict> {
             kind: match kind {
                 0 => ConflictKind::Asset,
                 1 => ConflictKind::Rdb,
+                3 => ConflictKind::Patch,
                 _ => ConflictKind::File,
             },
             key,

@@ -175,7 +175,7 @@ pub fn scan_mod(dir: &Path) -> ModContents {
         let path = entry.path();
         let Ok(rel) = path.strip_prefix(dir) else { continue };
         let comps: Vec<Component> = rel.components().collect();
-        if comps.len() < 2 || !(eq_ic(&comps[0], "romfs") || eq_ic(&comps[0], "exefs")) {
+        if comps.len() < 2 || !(eq_ic(&comps[0], "romfs") || eq_ic(&comps[0], "exefs") || eq_ic(&comps[0], "cheats")) {
             continue;
         }
         c.total_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
@@ -207,6 +207,7 @@ pub struct Candidate {
     pub label: String,
     pub romfs: Option<PathBuf>,
     pub exefs: Option<PathBuf>,
+    pub cheats: Option<PathBuf>,
     /// A folder of loose `0x????????.file` assets with no romfs around it.
     pub loose_data: Option<PathBuf>,
 }
@@ -300,7 +301,7 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
                 opt.gb_file = gb_file.or(opt.gb_file);
                 m.dir.join("options").join(&opt.dir)
             };
-            for sub in ["romfs", "exefs"] {
+            for sub in ["romfs", "exefs", "cheats"] {
                 let p = root.join(sub);
                 if p.exists() {
                     std::fs::remove_dir_all(&p)?;
@@ -371,7 +372,7 @@ fn convert_to_options(m: &mut InstalledMod) -> Result<()> {
     let opt = ModOption { label: if m.meta.version.is_empty() { "Original".into() } else { format!("Original ({})", m.meta.version) }, dir: format!("opt-{}", unique_suffix()), gb_file: None };
     let dest = m.dir.join("options").join(&opt.dir);
     std::fs::create_dir_all(&dest)?;
-    for sub in ["romfs", "exefs"] {
+    for sub in ["romfs", "exefs", "cheats"] {
         let p = m.dir.join(sub);
         if p.exists() {
             std::fs::rename(&p, dest.join(sub))?;
@@ -398,6 +399,9 @@ fn copy_candidate(c: &Candidate, dest: &Path) -> Result<()> {
     }
     if let Some(exefs) = &c.exefs {
         copy_tree(exefs, &dest.join("exefs"))?;
+    }
+    if let Some(cheats) = &c.cheats {
+        copy_tree(cheats, &dest.join("cheats"))?;
     }
     if let Some(loose) = &c.loose_data {
         copy_tree(loose, &dest.join("romfs/asset/data"))?;
@@ -431,7 +435,7 @@ fn find_candidates(root: &Path) -> Vec<Candidate> {
 
     // A folder that *is* a romfs.
     if root.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("romfs")) {
-        out.push(Candidate { label: ".".into(), romfs: Some(root.to_path_buf()), exefs: None, loose_data: None });
+        out.push(Candidate { label: ".".into(), romfs: Some(root.to_path_buf()), exefs: None, cheats: None, loose_data: None });
         return out;
     }
 
@@ -443,22 +447,23 @@ fn find_candidates(root: &Path) -> Vec<Candidate> {
         let dir = entry.path();
         let romfs = child_ic(dir, "romfs");
         let exefs = child_ic(dir, "exefs");
+        let cheats = child_ic(dir, "cheats");
         if romfs.is_some() || exefs.is_some() {
             // Mods run through the old command-line merger keep their assets in `data/` next to `romfs/`.
             let loose = child_ic(dir, "data").filter(|d| has_asset_files(d));
-            out.push(Candidate { label: label(dir), romfs, exefs, loose_data: loose });
+            out.push(Candidate { label: label(dir), romfs, exefs, cheats, loose_data: loose });
             walker.skip_current_dir();
             continue;
         }
         if dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("asset")) {
             // A bare `asset/` folder: its parent stands in for romfs.
             let parent = dir.parent().unwrap_or(root);
-            out.push(Candidate { label: label(parent), romfs: Some(parent.to_path_buf()), exefs: None, loose_data: None });
+            out.push(Candidate { label: label(parent), romfs: Some(parent.to_path_buf()), exefs: None, cheats: None, loose_data: None });
             walker.skip_current_dir();
             continue;
         }
         if has_asset_files(dir) {
-            out.push(Candidate { label: label(dir), romfs: None, exefs: None, loose_data: Some(dir.to_path_buf()) });
+            out.push(Candidate { label: label(dir), romfs: None, exefs: None, cheats: None, loose_data: Some(dir.to_path_buf()) });
             walker.skip_current_dir();
         }
     }
