@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, CATEGORIES, humanSize, type ModDetails, type ModMeta } from '../lib/api';
+  import { api, CATEGORIES, humanSize, PERF_SOURCE_MODS, type ModDetails, type ModMeta } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
@@ -342,6 +342,12 @@
             {/if}
             {#if sel.warnings.length}
               <div class="notice warn">{#each sel.warnings as w, i (i)}<div>{w}</div>{/each}</div>
+            {/if}
+            {#if sel.gb_id !== null && PERF_SOURCE_MODS.includes(sel.gb_id)}
+              <div class="notice warn">
+                The <strong>Performance panel</strong> now covers this mod: it downloads the same patches when needed and lets you pick FPS, resolution and quality. You can uninstall this copy.
+                <button class="btn" onclick={() => (store.view = 'performance')}>Open Performance panel</button>
+              </div>
             {/if}
             {#if sel.description}<p class="desc">{sel.description}</p>{/if}
           {/if}

@@ -697,6 +697,9 @@ fn note_updates(s: &mut Inner, list: &[gb::ModSummary]) -> usize {
     s.gb_updates.clear();
     for m in &s.library {
         let Some(link) = &m.meta.gamebanana else { continue };
+        if aocmm_core::perf::SOURCE_MODS.contains(&link.mod_id) {
+            continue;
+        }
         if let Some(remote) = list.iter().find(|r| r.id == link.mod_id)
             && remote.modified > link.modified {
                 s.gb_updates.insert(m.id.clone(), remote.modified);
@@ -791,6 +794,9 @@ fn html_to_text(html: &str) -> String {
 
 #[tauri::command]
 pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<InstallPreview> {
+    if aocmm_core::perf::SOURCE_MODS.contains(&mod_id) {
+        return Err("This mod is handled by the Performance panel; there's no need to install it.".into());
+    }
     let app2 = app.clone();
     let (prepared, ctx) = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<(PreparedInstall, GbContext)> {
         let page = gb::mod_page(mod_id)?;

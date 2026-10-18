@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, compact, humanSize, shortDate, type GbFile, type GbPage, type GbRow, type GbSort } from '../lib/api';
+  import { api, compact, humanSize, PERF_SOURCE_MODS, shortDate, type GbFile, type GbPage, type GbRow, type GbSort } from '../lib/api';
   import * as act from '../lib/actions';
   import { sanitize } from '../lib/html';
   import Icon from '../lib/Icon.svelte';
@@ -131,7 +131,7 @@
               <td class="c-date soft">{shortDate(r.modified)}</td>
               <td class="c-likes soft mono">{compact(r.likes)}</td>
               <td class="c-lib">
-                {#if r.update}<span class="tag warn">Update</span>{:else if r.installed}<span class="tag ok">Installed</span>{:else}<span class="muted">—</span>{/if}
+                {#if PERF_SOURCE_MODS.includes(r.id)}<span class="tag perf">Performance</span>{:else if r.update}<span class="tag warn">Update</span>{:else if r.installed}<span class="tag ok">Installed</span>{:else}<span class="muted">—</span>{/if}
               </td>
             </tr>
           {/each}
@@ -181,12 +181,20 @@
           {#if page.summary.version}<span>v<strong>{page.summary.version}</strong></span>{/if}
         </div>
 
-        {#if page.update}
+        {#if PERF_SOURCE_MODS.includes(page.summary.id)}
+          <div class="notice perf">
+            This mod powers the <strong>Performance panel</strong>. There's nothing to install: the panel downloads the files it needs when you Apply, and picks up the author's updates automatically.
+            <button class="btn primary" onclick={() => (store.view = 'performance')}><Icon name="performance" size={15} />Open Performance panel</button>
+          </div>
+        {:else if page.update}
           <div class="notice warn">An update is available. Installing a file below replaces the matching option in your library.</div>
         {:else if page.installed}
           <div class="notice ok">In your library as <strong>{page.installed.name}</strong>{page.installed.options.length > 1 ? ` with ${page.installed.options.length} options` : ''}.</div>
         {/if}
 
+        {#if PERF_SOURCE_MODS.includes(page.summary.id)}
+          <!-- Files are handled by the Performance panel. -->
+        {:else}
         <div class="eyebrow">Files</div>
         {#if page.files.length === 0}
           <p class="muted">This mod has no downloadable files on GameBanana. Open its page to get it.</p>
@@ -206,6 +214,7 @@
           {#if page.files.length > 1}
             <p class="muted small">Files from one page install as options of a single mod, so you can switch between them in the Mods view.</p>
           {/if}
+        {/if}
         {/if}
 
         {#if store.download}
@@ -368,6 +377,10 @@
     color: var(--ok);
     border-color: color-mix(in srgb, var(--ok) 40%, transparent);
   }
+  .tag.perf {
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
   .tag.warn {
     color: var(--warn);
     border-color: var(--warn-line);
@@ -472,6 +485,14 @@
     border: 1px solid var(--warn-line);
     background: var(--warn-soft);
     color: var(--warn);
+  }
+  .notice.perf {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
   }
   .notice.ok {
     border: 1px solid var(--line);
