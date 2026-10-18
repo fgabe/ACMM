@@ -1,5 +1,8 @@
 <p align="center">
-  <img src=".github/assets/logo.png" alt="ACMM logo" width="160">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-white.png">
+    <img src=".github/assets/logo-black.png" alt="ACMM logo" width="160">
+  </picture>
 </p>
 
 <h1 align="center">ACMM</h1>
@@ -10,8 +13,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fgabe/acmm/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/fgabe/acmm?label=release"></a>
-  <a href="https://github.com/fgabe/acmm/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/fgabe/acmm/build.yml?branch=main"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-informational">
 </p>
 

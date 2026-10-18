@@ -62,9 +62,11 @@
 :root[data-theme='dark'][data-accent='malice'] { --accent: #ff4f8b; --on-accent: #22000c; }
 :root[data-theme='dark'][data-accent='ancient'] { --accent: #ff9b3d; --on-accent: #211000; }
 :root[data-theme='dark'][data-accent='sheikah'] { --accent: #45c8ff; --on-accent: #001827; }
+:root[data-theme='dark'][data-accent='mono'] { --accent: #f2f2f5; --on-accent: #121216; }
 :root[data-theme='light'][data-accent='malice'] { --accent: #c2185b; --on-accent: #ffffff; }
 :root[data-theme='light'][data-accent='ancient'] { --accent: #b35400; --on-accent: #ffffff; }
 :root[data-theme='light'][data-accent='sheikah'] { --accent: #006c9c; --on-accent: #ffffff; }
+:root[data-theme='light'][data-accent='mono'] { --accent: #16181d; --on-accent: #ffffff; }
 
 :root {
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);

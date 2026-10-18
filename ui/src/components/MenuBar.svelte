@@ -41,7 +41,7 @@
       { label: 'Dark', checked: snap?.settings.dark_mode, run: () => store.run(() => api.updateSettings({ dark_mode: true })) },
       { label: 'Light', checked: !snap?.settings.dark_mode, run: () => store.run(() => api.updateSettings({ dark_mode: false })) },
       'sep',
-      ...(['malice', 'ancient', 'sheikah'] as const).map((a) => ({
+      ...(['malice', 'ancient', 'sheikah', 'mono'] as const).map((a) => ({
         label: `Accent: ${a[0].toUpperCase()}${a.slice(1)}`,
         checked: snap?.settings.accent === a,
         run: () => store.run(() => api.updateSettings({ accent: a })),

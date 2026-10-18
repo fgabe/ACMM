@@ -280,6 +280,7 @@
   }
   .switch.on span {
     transform: translateX(18px);
+    background: var(--on-accent);
   }
   .target {
     margin-left: auto;

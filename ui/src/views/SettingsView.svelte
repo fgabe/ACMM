@@ -193,7 +193,7 @@
           <button role="radio" aria-checked={!s?.dark_mode} class:on={!s?.dark_mode} onclick={() => store.run(() => api.updateSettings({ dark_mode: false }))}><Icon name="sun" size={15} />Light</button>
         </div>
         <div class="seg" role="radiogroup" aria-label="Accent colour">
-          {#each [['malice', 'Malice'], ['ancient', 'Ancient'], ['sheikah', 'Sheikah']] as [id, label] (id)}
+          {#each [['malice', 'Malice'], ['ancient', 'Ancient'], ['sheikah', 'Sheikah'], ['mono', 'Mono']] as [id, label] (id)}
             <button role="radio" aria-checked={s?.accent === id} class:on={s?.accent === id} onclick={() => store.run(() => api.updateSettings({ accent: id }))}>
               <span class="swatch" data-accent-swatch={id}></span>{label}
             </button>
@@ -379,5 +379,9 @@
   }
   [data-accent-swatch='sheikah'] {
     background: #45c8ff;
+  }
+  /* White in dark mode, black in light mode: whatever the text colour is. */
+  [data-accent-swatch='mono'] {
+    background: var(--text);
   }
 </style>
