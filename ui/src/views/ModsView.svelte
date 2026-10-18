@@ -12,6 +12,9 @@
   let editing = $state<ModMeta | null>(null);
   let rows: HTMLTableRowElement[] = $state([]);
   let drag = $state<{ id: string; from: number; to: number } | null>(null);
+  // A press on a row that becomes a drag once the pointer moves; until then it's a click.
+  let press: { id: string; from: number; x: number; y: number } | null = null;
+  const DRAG_THRESHOLD = 5;
 
   const snap = $derived(store.snap);
   const visible = $derived(
@@ -47,7 +50,18 @@
     drag = { id, from, to: from };
   }
 
+  function onRowPointerDown(e: PointerEvent, id: string, from: number) {
+    // Primary button only, and not on the row's own controls.
+    if (e.button !== 0 || filter || (e.target as HTMLElement).closest('button, input, a')) return;
+    press = { id, from, x: e.clientX, y: e.clientY };
+  }
+
   function onPointerMove(e: PointerEvent) {
+    if (press && !drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) > DRAG_THRESHOLD) {
+      window.getSelection()?.removeAllRanges();
+      store.selectedId = press.id;
+      drag = { id: press.id, from: press.from, to: press.from };
+    }
     if (!drag) return;
     let to = rows.length;
     for (let i = 0; i < rows.length; i++) {
@@ -61,6 +75,7 @@
   }
 
   function onPointerUp() {
+    press = null;
     if (!drag) return;
     const { id, from, to } = drag;
     drag = null;
@@ -226,7 +241,7 @@
     {:else if visible.length === 0}
       <div class="empty"><h2>No match</h2><p>No installed mod matches “{filter}”.</p></div>
     {:else}
-      <table>
+      <table class:reordering={!!drag}>
         <thead>
           <tr>
             <th class="c-grip"><span class="sr-only">Drag</span></th>
@@ -249,10 +264,11 @@
               class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
               class:dragging={drag?.id === m.id}
               onclick={() => (store.selectedId = m.id)}
+              onpointerdown={(e) => onRowPointerDown(e, m.id, k)}
               oncontextmenu={(e) => openMenu(e, m.id)}
             >
               <td class="c-grip">
-                <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag to reorder (or Alt+↑/↓)">
+                <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag a row to reorder (or Alt+↑/↓)">
                   <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4" /><circle cx="7.5" cy="3" r="1.4" /><circle cx="2.5" cy="8" r="1.4" /><circle cx="7.5" cy="8" r="1.4" /><circle cx="2.5" cy="13" r="1.4" /><circle cx="7.5" cy="13" r="1.4" /></svg>
                 </span>
               </td>
@@ -548,6 +564,12 @@
   }
   tbody tr {
     cursor: default;
+    /* Rows are dragged to reorder; don't select their text while doing it. */
+    user-select: none;
+  }
+  table.reordering,
+  table.reordering * {
+    cursor: grabbing;
   }
   tbody tr:hover td {
     background: var(--hover);
