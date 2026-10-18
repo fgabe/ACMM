@@ -142,7 +142,7 @@ impl Combined {
         let mut s = String::new();
         let _ = writeln!(s, "@nsobid-{build_id}");
         let _ = writeln!(s);
-        let _ = writeln!(s, "# Merged by AoC Mod Manager");
+        let _ = writeln!(s, "# Merged by ACMM");
         let _ = writeln!(s);
         let _ = writeln!(s, "@flag offset_shift 0x{NSO_HEADER:x}");
         for (label, writes) in &self.sections {

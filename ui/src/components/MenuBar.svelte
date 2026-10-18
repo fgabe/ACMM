@@ -50,10 +50,10 @@
       { label: 'Show bottom panel', checked: store.bottomOpen, run: () => (store.bottomOpen = !store.bottomOpen) },
     ],
     Help: [
-      { label: 'Project page', run: () => act.openLink('https://github.com/fgabe/aoc-mod-manager') },
+      { label: 'Project page', run: () => act.openLink('https://github.com/fgabe/acmm') },
       { label: 'Age of Calamity on GameBanana', run: () => act.openLink('https://gamebanana.com/games/8483') },
       'sep',
-      { label: `AoC Mod Manager ${snap?.version ?? ''}`, run: () => {}, disabled: true },
+      { label: `ACMM ${snap?.version ?? ''}`, run: () => {}, disabled: true },
     ],
   });
 
@@ -78,7 +78,7 @@
     <path d="M17 3 C10 10 6 15 6 21 a11 11 0 0 0 22 0 C28 15 24 10 17 3 Z" fill="none" stroke="currentColor" stroke-width="3" />
     <circle cx="17" cy="21" r="5" fill="currentColor" />
   </svg>
-  <span class="title">AoC Mod Manager</span>
+  <span class="title">ACMM</span>
   {#each Object.entries(menus) as [name, items] (name)}
     <div class="menu">
       <button

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AoC Mod Manager",
-  "mainBinaryName": "aoc-mod-manager",
-  "identifier": "io.github.fgabe.aocmodmanager",
+  "productName": "ACMM",
+  "mainBinaryName": "acmm",
+  "identifier": "io.github.fgabe.acmm",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AoC Mod Manager",
+        "title": "ACMM",
         "width": 1280,
         "height": 820,
         "minWidth": 900,

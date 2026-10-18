@@ -337,7 +337,7 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
     }
 
     let manifest = Manifest {
-        app: format!("AoC Mod Manager {}", env!("CARGO_PKG_VERSION")),
+        app: format!("ACMM {}", env!("CARGO_PKG_VERSION")),
         created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         mods: job.mods.iter().map(|m| m.meta.name.clone()).collect(),
         files: written,
@@ -403,7 +403,7 @@ pub fn clear_output(out: &Path) -> Result<Option<usize>> {
     if !manifest_path.is_file() {
         if ["romfs", "exefs", "cheats"].iter().any(|d| out.join(d).exists()) {
             bail!(
-                "{} already contains a romfs/exefs that wasn't made by AoC Mod Manager. \
+                "{} already contains a romfs/exefs that wasn't made by ACMM. \
                  Pick another output folder or merged mod name, or move those files away first.",
                 out.display()
             );

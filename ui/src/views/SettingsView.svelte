@@ -214,7 +214,7 @@
 
     <section>
       <h2>About</h2>
-      <p>AoC Mod Manager {snap?.version}. RDB format and merging approach based on
+      <p>ACMM (Age of Calamity Mod Manager) {snap?.version}. RDB format and merging approach based on
         <a href="https://github.com/SolidLink95/rdb_tool" onclick={(e) => { e.preventDefault(); act.openLink('https://github.com/SolidLink95/rdb_tool'); }}>SolidLink95's AoC merger</a> and
         <a href="https://github.com/Raytwo/rdb_tool" onclick={(e) => { e.preventDefault(); act.openLink('https://github.com/Raytwo/rdb_tool'); }}>Raytwo's rdb_tool</a>.
       </p>

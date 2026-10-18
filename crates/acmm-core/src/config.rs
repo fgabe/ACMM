@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const TITLE_ID: &str = "01002B00111A2000";
-pub const APP_DIR_NAME: &str = "aoc-mod-manager";
+pub const APP_DIR_NAME: &str = "acmm";
 pub const DEFAULT_PROFILE: &str = "Default";
 
 /// Root folder for all app data. A `portable.txt` next to the executable makes the
@@ -24,9 +24,14 @@ pub fn app_dir() -> PathBuf {
         && exe_dir.join("portable.txt").exists() {
             return exe_dir.join("acmm-data");
         }
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(APP_DIR_NAME)
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join(APP_DIR_NAME);
+    // Data from before the app was renamed ACMM.
+    let old = base.join("aoc-mod-manager");
+    if !dir.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &dir);
+    }
+    dir
 }
 
 pub fn mods_dir() -> PathBuf {
@@ -65,7 +70,7 @@ impl Default for Settings {
             romfs: None,
             output_dir: None,
             output_subfolder: true,
-            merged_name: "000_AOC_MERGED_MODS".into(),
+            merged_name: "000_ACMM_MERGED_MODS".into(),
             current_profile: DEFAULT_PROFILE.into(),
             dark_mode: true,
             accent: "malice".into(),

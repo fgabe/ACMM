@@ -1,4 +1,4 @@
-# AoC Mod Manager
+# ACMM — Age of Calamity Mod Manager
 
 A mod manager and merger for **Hyrule Warriors: Age of Calamity** (Switch), in the spirit of TKMM/UKMM.
 It runs on Windows and Linux (Tauri app, with a command-line mode in the same executable).
@@ -34,7 +34,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 ## Setup
 
-1. Start AoC Mod Manager and open **Settings → Game files**.
+1. Start ACMM and open **Settings → Game files**.
 2. Pick your own **`.xci` / `.nsp`** of the game with the latest update (a combined XCI with the update
    works, or the base game and the update NSP together) and your **`prod.keys`**. Files and keys your
    emulator already knows about are offered automatically.
@@ -46,7 +46,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 3. Under **Output**, click your emulator (or pick a folder / SD card).
 4. Install mods, order them, then click **Apply**.
 5. Disable or remove the individual mods in your emulator's own mod list, so only the merged mod
-   (`000_AOC_MERGED_MODS` by default) is active.
+   (`000_ACMM_MERGED_MODS` by default) is active.
 
 Run **Apply** again whenever you change mods or their order.
 
@@ -66,7 +66,7 @@ For each enabled mod, from highest to lowest priority:
 | `exefs/*.pchtxt` | Parsed and combined into one patch per executable, with the Performance panel first. Writes to the same bytes keep the higher-priority one. |
 | Anything else in `romfs/`, `exefs/` or `cheats/` | Copied as-is; the highest-priority mod wins. |
 
-The writer reproduces the game's own external files byte for byte. `aoc-mod-manager check-dump <romfs>` verifies
+The writer reproduces the game's own external files byte for byte. `acmm check-dump <romfs>` verifies
 this against your dump.
 
 DLC assets are listed in the update's RDBs, so mods for DLC content merge like any other. The app shows which DLC pack a mod needs and warns when your game files don't include it. Assets that aren't part of your game version at all are reported and skipped.
@@ -74,22 +74,22 @@ DLC assets are listed in the update's RDBs, so mods for DLC content merge like a
 ## Command line
 
 ```
-aoc-mod-manager                      # start the GUI
-aoc-mod-manager list                 # list mods in the current profile
-aoc-mod-manager install <zip|7z|dir> # install a mod
-aoc-mod-manager merge [--profile P]  # merge with the settings saved by the GUI
-aoc-mod-manager check                # report problems with the enabled mods
-aoc-mod-manager check-dump <romfs>   # verify the RDB reader/writer against your dump
-aoc-mod-manager extract-asset <ktid>... [--out DIR]   # extract original game assets
-aoc-mod-manager game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files
+acmm                      # start the GUI
+acmm list                 # list mods in the current profile
+acmm install <zip|7z|dir> # install a mod
+acmm merge [--profile P]  # merge with the settings saved by the GUI
+acmm check                # report problems with the enabled mods
+acmm check-dump <romfs>   # verify the RDB reader/writer against your dump
+acmm extract-asset <ktid>... [--out DIR]   # extract original game assets
+acmm game-files <xci|nsp>... [--keys prod.keys] [--out DIR]   # read the game from your dump files
 ```
 
 ## Data location
 
 Installed mods, profiles and settings are stored in:
 
-- Linux: `~/.local/share/aoc-mod-manager`
-- Windows: `%APPDATA%\aoc-mod-manager`
+- Linux: `~/.local/share/acmm`
+- Windows: `%APPDATA%\acmm`
 
 Put an empty `portable.txt` next to the executable to store everything in `acmm-data/` beside it instead.
 `ACMM_HOME` overrides both.

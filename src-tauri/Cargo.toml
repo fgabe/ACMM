@@ -1,5 +1,5 @@
 [package]
-name = "aoc-mod-manager"
+name = "acmm"
 version.workspace = true
 edition.workspace = true
 description = "Mod manager and merger for Hyrule Warriors: Age of Calamity (Switch)"

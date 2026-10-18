@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "aoc-mod-manager",
+  "name": "acmm",
   "scripts": {
     "postinstall": "npm --prefix ui ci",
     "dev": "npm --prefix ui run dev",

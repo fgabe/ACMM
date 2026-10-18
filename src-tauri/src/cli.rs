@@ -3,9 +3,9 @@
 use acmm_core::{config, index::GameIndex, merger, mods, rdb};
 
 const HELP: &str = "\
-AoC Mod Manager - mod merger for Hyrule Warriors: Age of Calamity
+ACMM (Age of Calamity Mod Manager) - mod merger for Hyrule Warriors: Age of Calamity
 
-Usage: aoc-mod-manager [COMMAND]
+Usage: acmm [COMMAND]
 
 Without a command the graphical interface starts.
 

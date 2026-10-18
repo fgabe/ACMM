@@ -3,6 +3,23 @@
 version = 4
 
 [[package]]
+name = "acmm"
+version = "0.2.0"
+dependencies = [
+ "acmm-core",
+ "anyhow",
+ "base64 0.22.1",
+ "crossbeam-channel",
+ "dirs",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+]
+
+[[package]]
 name = "acmm-core"
 version = "0.2.0"
 dependencies = [
@@ -76,23 +93,6 @@ name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
-
-[[package]]
-name = "aoc-mod-manager"
-version = "0.2.0"
-dependencies = [
- "acmm-core",
- "anyhow",
- "base64 0.22.1",
- "crossbeam-channel",
- "dirs",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
-]
 
 [[package]]
 name = "async-broadcast"

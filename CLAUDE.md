@@ -1,4 +1,4 @@
-# AoC Mod Manager
+# ACMM — Age of Calamity Mod Manager
 
 Mod manager/merger for Hyrule Warriors: Age of Calamity (Switch). Tauri 2 app:
 

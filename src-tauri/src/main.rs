@@ -68,5 +68,5 @@ fn main() {
             commands::open_path,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running AoC Mod Manager");
+        .expect("error while running ACMM");
 }

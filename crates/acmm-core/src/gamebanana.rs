@@ -15,7 +15,7 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(120)))
-        .user_agent(concat!("aoc-mod-manager/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fgabe/aoc-mod-manager)"))
+        .user_agent(concat!("acmm/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fgabe/acmm)"))
         .build()
         .into()
 }
