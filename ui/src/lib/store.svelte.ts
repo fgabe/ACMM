@@ -32,6 +32,7 @@ class Store {
   browseFocus = $state<number | null>(null);
   conflictsOpen = $state(false);
   extractOpen = $state(false);
+  aboutOpen = $state(false);
   /** Result of a mod check; `forApply` when it interrupted an Apply. */
   check = $state<{ issues: Issue[]; forApply: boolean } | null>(null);
   /** Asset ids to pre-fill the Extract dialog with. */
@@ -54,6 +55,7 @@ class Store {
     if (['mods', 'browse', 'performance', 'settings'].includes(hash)) this.view = hash;
     if (!this.snap?.settings.romfs) this.view = 'settings';
     if (hash === ('check' as View)) setTimeout(() => this.runCheck(), 1500);
+    if (hash === ('about' as View)) this.aboutOpen = true;
     this.selectedId = this.mods[0]?.id ?? null;
 
     await listen('state-changed', () => this.refresh());
