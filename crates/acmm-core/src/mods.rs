@@ -1,7 +1,7 @@
 //! The mod library: installing, listing, scanning and removing mods.
 //!
 //! Every installed mod lives in `<app dir>/mods/<id>/`, laid out like an emulator mod
-//! (`romfs/`, `exefs/`), next to an `aocmm.json` metadata file. Loose asset files are
+//! (`romfs/`, `exefs/`), next to an `acmm.json` metadata file. Loose asset files are
 //! always normalised into `romfs/asset/data/`.
 //!
 //! A mod with options (e.g. 720p / 1080p / 1440p variants from one download) keeps each
@@ -16,7 +16,7 @@ use walkdir::WalkDir;
 use super::config::{mods_dir, read_json, write_json};
 use super::ktid::Ktid;
 
-const META_FILE: &str = "aocmm.json";
+const META_FILE: &str = "acmm.json";
 const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -141,6 +141,11 @@ pub fn load_library() -> Vec<InstalledMod> {
             continue;
         }
         let id = entry.file_name().to_string_lossy().to_string();
+        // Mods installed before the app was called ACMM.
+        let old_meta = dir.join("aocmm.json");
+        if old_meta.is_file() && !dir.join(META_FILE).exists() {
+            let _ = std::fs::rename(&old_meta, dir.join(META_FILE));
+        }
         let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
         let contents = scan_mod(&content_root(&dir, &meta));
         let mut m = InstalledMod { id, dir, meta, contents };
@@ -577,7 +582,7 @@ mod tests {
 
     #[test]
     fn finds_nested_options() {
-        let tmp = std::env::temp_dir().join(format!("aocmm-test-{}", unique_suffix()));
+        let tmp = std::env::temp_dir().join(format!("acmm-test-{}", unique_suffix()));
         std::fs::create_dir_all(tmp.join("Mod/Option A/romfs/asset/data")).unwrap();
         std::fs::create_dir_all(tmp.join("Mod/Option B/romfs/asset/data")).unwrap();
         std::fs::create_dir_all(tmp.join("Other/asset")).unwrap();
@@ -592,9 +597,9 @@ mod tests {
 
     #[test]
     fn options_lifecycle() {
-        let tmp = std::env::temp_dir().join(format!("aocmm-opt-{}", unique_suffix()));
-        // SAFETY: only this test reads AOCMM_HOME.
-        unsafe { std::env::set_var("AOCMM_HOME", tmp.join("home")) };
+        let tmp = std::env::temp_dir().join(format!("acmm-opt-{}", unique_suffix()));
+        // SAFETY: only this test reads ACMM_HOME.
+        unsafe { std::env::set_var("ACMM_HOME", tmp.join("home")) };
         let src = |name: &str, ktid: &str| {
             let d = tmp.join("src").join(name);
             std::fs::create_dir_all(d.join("romfs/asset/data")).unwrap();

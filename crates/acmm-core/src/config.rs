@@ -10,19 +10,19 @@ pub const APP_DIR_NAME: &str = "aoc-mod-manager";
 pub const DEFAULT_PROFILE: &str = "Default";
 
 /// Root folder for all app data. A `portable.txt` next to the executable makes the
-/// app keep everything in `<exe dir>/aocmm-data` instead (handy on Windows), and
-/// `AOCMM_HOME` overrides both.
+/// app keep everything in `<exe dir>/acmm-data` instead (handy on Windows), and
+/// `ACMM_HOME` overrides both.
 pub fn app_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("AOCMM_HOME") {
+    if let Some(dir) = std::env::var_os("ACMM_HOME") {
         return PathBuf::from(dir);
     }
     // Tests never touch the real data folder.
     if cfg!(test) {
-        return std::env::temp_dir().join("aocmm-test-home");
+        return std::env::temp_dir().join("acmm-test-home");
     }
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
         && exe_dir.join("portable.txt").exists() {
-            return exe_dir.join("aocmm-data");
+            return exe_dir.join("acmm-data");
         }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))

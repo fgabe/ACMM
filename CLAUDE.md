@@ -2,7 +2,7 @@
 
 Mod manager/merger for Hyrule Warriors: Age of Calamity (Switch). Tauri 2 app:
 
-- `crates/aocmm-core`: all merging and library logic (RDB/IDRK format, mod install, profiles, merger). No UI code.
+- `crates/acmm-core`: all merging and library logic (RDB/IDRK format, mod install, profiles, merger). No UI code.
 - `src-tauri`: the desktop app. `commands.rs` is the only bridge to the UI; `cli.rs` is the headless CLI (same binary, used when arguments are given).
 - `ui`: Svelte 5 + TypeScript frontend (Vite). Views in `ui/src/views`, shared pieces in `ui/src/components` and `ui/src/lib`.
 

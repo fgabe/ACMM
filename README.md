@@ -27,7 +27,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Per-mod details: which RDBs it patches, which DLC it needs, assets not in your game version, preview image and info
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`)
-- Safe output: only files written by the last merge are ever removed (tracked in `.aocmm-manifest.json`)
+- Safe output: only files written by the last merge are ever removed (tracked in `.acmm-manifest.json`)
 - Extract original game assets by id (decompressed, from the base game, update or DLC), or the originals of
   everything a mod replaces; optionally re-insert them unchanged as a test mod to check the merger in-game
 - Command-line mode for scripting
@@ -91,8 +91,8 @@ Installed mods, profiles and settings are stored in:
 - Linux: `~/.local/share/aoc-mod-manager`
 - Windows: `%APPDATA%\aoc-mod-manager`
 
-Put an empty `portable.txt` next to the executable to store everything in `aocmm-data/` beside it instead.
-`AOCMM_HOME` overrides both.
+Put an empty `portable.txt` next to the executable to store everything in `acmm-data/` beside it instead.
+`ACMM_HOME` overrides both.
 
 ## Building
 
@@ -105,7 +105,7 @@ npx tauri build      # release binary + AppImage/.deb (Linux) or installer (Wind
 Needs Rust 1.85+, Node 20+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
 Debian/Ubuntu: `libwebkit2gtk-4.1-dev`). Windows uses the WebView2 runtime that ships with Windows 10/11.
 
-Layout: `crates/aocmm-core` (merging and library logic), `src-tauri` (desktop app and CLI),
+Layout: `crates/acmm-core` (merging and library logic), `src-tauri` (desktop app and CLI),
 `ui` (Svelte 5 + TypeScript interface). GitHub Actions builds Linux and Windows packages on every push and
 attaches them to a release when a `v*` tag is pushed.
 

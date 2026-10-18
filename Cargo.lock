@@ -3,6 +3,25 @@
 version = 4
 
 [[package]]
+name = "acmm-core"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "crc32fast",
+ "crossbeam-channel",
+ "dirs",
+ "flate2",
+ "md-5",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "ureq",
+ "walkdir",
+ "zip",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -62,8 +81,8 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "aoc-mod-manager"
 version = "0.2.0"
 dependencies = [
+ "acmm-core",
  "anyhow",
- "aocmm-core",
  "base64 0.22.1",
  "crossbeam-channel",
  "dirs",
@@ -73,25 +92,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
-]
-
-[[package]]
-name = "aocmm-core"
-version = "0.2.0"
-dependencies = [
- "aes",
- "anyhow",
- "crc32fast",
- "crossbeam-channel",
- "dirs",
- "flate2",
- "md-5",
- "serde",
- "serde_json",
- "sevenz-rust2",
- "ureq",
- "walkdir",
- "zip",
 ]
 
 [[package]]

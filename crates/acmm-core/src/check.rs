@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::exefs::Pchtxt;
 use super::index::GameIndex;
-use super::merger::MANIFEST_FILE;
+use super::merger::is_merged_output;
 use super::mods::InstalledMod;
 use super::nx::GameSource;
 
@@ -73,7 +73,7 @@ fn setup(input: &CheckInput, out: &mut Vec<Issue>) {
                 .into_iter()
                 .flatten()
                 .flatten()
-                .filter(|e| e.path() != output && !e.path().join(MANIFEST_FILE).exists())
+                .filter(|e| e.path() != output && !is_merged_output(&e.path()))
                 .filter(|e| ["romfs", "exefs"].iter().any(|d| e.path().join(d).is_dir()))
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect();

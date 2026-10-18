@@ -18,7 +18,14 @@ use super::ktid::Ktid;
 use super::mods::InstalledMod;
 use super::rdb::{unwrap_idrk, Rdb, RdbEntry};
 
-pub const MANIFEST_FILE: &str = ".aocmm-manifest.json";
+pub const MANIFEST_FILE: &str = ".acmm-manifest.json";
+/// Name used before the app was called ACMM.
+const OLD_MANIFEST_FILE: &str = ".aocmm-manifest.json";
+
+/// Whether `dir` holds a merged mod written by this app.
+pub fn is_merged_output(dir: &Path) -> bool {
+    dir.join(MANIFEST_FILE).exists() || dir.join(OLD_MANIFEST_FILE).exists()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -318,7 +325,7 @@ fn merge(job: &MergeJob, ctx: &mut Ctx) -> Result<MergeSummary> {
             continue;
         }
         let short: String = build.chars().take(16).collect();
-        let rel = format!("exefs/aocmm_{short}.pchtxt");
+        let rel = format!("exefs/acmm_{short}.pchtxt");
         let dest = out.join(&rel);
         std::fs::create_dir_all(dest.parent().unwrap())?;
         std::fs::write(&dest, combined.to_pchtxt(build))?;
@@ -371,7 +378,7 @@ fn prepare_output(out: &Path, ctx: &mut Ctx) -> Result<()> {
             let others: Vec<String> = rd
                 .flatten()
                 .filter(|e| e.path() != out && e.path().join("romfs/asset").is_dir())
-                .filter(|e| !e.path().join(MANIFEST_FILE).exists())
+                .filter(|e| !is_merged_output(&e.path()))
                 .map(|e| e.file_name().to_string_lossy().to_string())
                 .collect();
             if !others.is_empty() && parent.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(super::config::TITLE_ID)) {
@@ -388,6 +395,10 @@ fn prepare_output(out: &Path, ctx: &mut Ctx) -> Result<()> {
 /// Returns how many files were removed, or `None` if there was no previous merge.
 /// Fails if `out` holds a romfs/exefs this app didn't create.
 pub fn clear_output(out: &Path) -> Result<Option<usize>> {
+    let old = out.join(OLD_MANIFEST_FILE);
+    if old.is_file() && !out.join(MANIFEST_FILE).exists() {
+        std::fs::rename(&old, out.join(MANIFEST_FILE))?;
+    }
     let manifest_path = out.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         if ["romfs", "exefs", "cheats"].iter().any(|d| out.join(d).exists()) {

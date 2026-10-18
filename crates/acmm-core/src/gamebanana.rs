@@ -337,7 +337,7 @@ pub fn download_image(url: &str, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Talks to the real GameBanana API: `cargo test -p aocmm-core -- --ignored`.
+    /// Talks to the real GameBanana API: `cargo test -p acmm-core -- --ignored`.
     #[test]
     #[ignore]
     fn live_list_page_and_download() {
@@ -346,7 +346,7 @@ mod tests {
         let page = mod_page(505375).unwrap();
         assert!(page.files.len() >= 5 && !page.html.is_empty() && !page.images.is_empty());
         let file = page.files.iter().find(|f| f.name.contains("1920x1080")).unwrap();
-        let dest = std::env::temp_dir().join(format!("aocmm-gb-{}.zip", file.id));
+        let dest = std::env::temp_dir().join(format!("acmm-gb-{}.zip", file.id));
         let mut calls = 0;
         download(file, &dest, &mut |_, _| calls += 1).unwrap();
         assert!(calls > 0 && std::fs::metadata(&dest).unwrap().len() == file.size);

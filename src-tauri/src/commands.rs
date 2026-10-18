@@ -1,13 +1,13 @@
-//! Tauri commands: the bridge between the web UI and `aocmm-core`.
+//! Tauri commands: the bridge between the web UI and `acmm-core`.
 //!
 //! The UI never holds authoritative state. It calls `get_state` and re-fetches
 //! whenever the backend emits `state-changed`.
 
-use aocmm_core::config::{self, ProfileMod, Profiles, Settings, DEFAULT_PROFILE};
-use aocmm_core::index::GameIndex;
-use aocmm_core::merger::{self, ConflictKind, Event, Level, MergeJob};
-use aocmm_core::gamebanana as gb;
-use aocmm_core::mods::{self, GbLink, InstallTarget, InstalledMod, ModMeta, PreparedInstall};
+use acmm_core::config::{self, ProfileMod, Profiles, Settings, DEFAULT_PROFILE};
+use acmm_core::index::GameIndex;
+use acmm_core::merger::{self, ConflictKind, Event, Level, MergeJob};
+use acmm_core::gamebanana as gb;
+use acmm_core::mods::{self, GbLink, InstallTarget, InstalledMod, ModMeta, PreparedInstall};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -221,7 +221,7 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         .collect();
     let merged_output = s.settings.merged_output();
     Snapshot {
-        output_has_merge: merged_output.as_ref().is_some_and(|p| p.join(merger::MANIFEST_FILE).exists()),
+        output_has_merge: merged_output.as_ref().is_some_and(|p| merger::is_merged_output(p)),
         merged_output,
         settings: s.settings.clone(),
         profiles: s.profiles.profiles.keys().cloned().collect(),
@@ -567,7 +567,7 @@ pub async fn import_folder(app: AppHandle, dir: String) -> CmdResult<usize> {
         .map_err(|e| format!("Can't read {}: {e}", dir.display()))?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| (p.join("romfs").is_dir() || p.join("exefs").is_dir()) && !p.join(merger::MANIFEST_FILE).exists())
+        .filter(|p| (p.join("romfs").is_dir() || p.join("exefs").is_dir()) && !merger::is_merged_output(p))
         .collect();
     if entries.is_empty() {
         return Err(format!("No mod folders found in {}", dir.display()));
@@ -705,7 +705,7 @@ fn note_updates(s: &mut Inner, list: &[gb::ModSummary]) -> usize {
     s.gb_updates.clear();
     for m in &s.library {
         let Some(link) = &m.meta.gamebanana else { continue };
-        if aocmm_core::perf::SOURCE_MODS.contains(&link.mod_id) {
+        if acmm_core::perf::SOURCE_MODS.contains(&link.mod_id) {
             continue;
         }
         if let Some(remote) = list.iter().find(|r| r.id == link.mod_id)
@@ -802,7 +802,7 @@ fn html_to_text(html: &str) -> String {
 
 #[tauri::command]
 pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<InstallPreview> {
-    if aocmm_core::perf::SOURCE_MODS.contains(&mod_id) {
+    if acmm_core::perf::SOURCE_MODS.contains(&mod_id) {
         return Err("This mod is handled by the Performance panel; there's no need to install it.".into());
     }
     let app2 = app.clone();
@@ -832,7 +832,7 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
         if !text.is_empty() {
             prepared.meta.description = text;
         }
-        prepared.meta.category = aocmm_core::category::guess(&prepared.meta.name, &prepared.meta.description, None);
+        prepared.meta.category = acmm_core::category::guess(&prepared.meta.name, &prepared.meta.description, None);
         if let Some(img) = page.images.first() {
             let img_path = dir.join("preview.jpg");
             if img_path.is_file() || gb::download_image(&img.large, &img_path).is_ok() {
@@ -851,11 +851,11 @@ pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<
 // ---------- pre-apply check ----------
 
 #[tauri::command]
-pub fn check_mods(state: State<'_, AppState>) -> Vec<aocmm_core::check::Issue> {
+pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
     let s = state.lock();
     let mods = s.enabled_mods();
     let output = s.settings.merged_output();
-    aocmm_core::check::check(&aocmm_core::check::CheckInput {
+    acmm_core::check::check(&acmm_core::check::CheckInput {
         index: s.index.as_ref(),
         game: s.settings.game_source.as_ref(),
         mods: &mods,
@@ -876,7 +876,7 @@ pub struct ExtractReport {
 /// Extract original assets to `dest`; optionally also install them unchanged as a test mod.
 #[tauri::command]
 pub async fn extract_assets(app: AppHandle, ktids: Vec<String>, dest: Option<PathBuf>, test_mod: bool) -> CmdResult<ExtractReport> {
-    use aocmm_core::{assets, ktid::Ktid};
+    use acmm_core::{assets, ktid::Ktid};
     let mut parsed = Vec::new();
     for k in &ktids {
         let t = k.trim();
@@ -1030,7 +1030,7 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Settin
 }
 
 #[tauri::command]
-pub fn set_perf(app: AppHandle, state: State<'_, AppState>, perf: aocmm_core::perf::PerfSettings) -> CmdResult<()> {
+pub fn set_perf(app: AppHandle, state: State<'_, AppState>, perf: acmm_core::perf::PerfSettings) -> CmdResult<()> {
     let mut s = state.lock();
     s.settings.perf = perf;
     s.save()?;
@@ -1062,14 +1062,14 @@ pub struct GameFileHints {
 
 #[tauri::command]
 pub async fn detect_game_files() -> GameFileHints {
-    tauri::async_runtime::spawn_blocking(|| GameFileHints { files: aocmm_core::nx::find_game_files(), keys: aocmm_core::nx::find_prod_keys() })
+    tauri::async_runtime::spawn_blocking(|| GameFileHints { files: acmm_core::nx::find_game_files(), keys: acmm_core::nx::find_prod_keys() })
         .await
         .unwrap_or(GameFileHints { files: vec![], keys: vec![] })
 }
 
 /// Use .xci/.nsp files as the game source: extract the RDBs into the cache and index them.
 #[tauri::command]
-pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) -> CmdResult<aocmm_core::nx::GameSource> {
+pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) -> CmdResult<acmm_core::nx::GameSource> {
     if files.is_empty() {
         return Err("Pick at least one .xci or .nsp file.".into());
     }
@@ -1085,7 +1085,7 @@ pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) 
     changed(&app);
     let app2 = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        aocmm_core::nx::GameSource::extract(files, keys, &mut |m| log(&app2, Level::Info, m))
+        acmm_core::nx::GameSource::extract(files, keys, &mut |m| log(&app2, Level::Info, m))
     })
     .await
     .map_err(err)?;
@@ -1095,7 +1095,7 @@ pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) 
         s.index_loading = false;
         match &result {
             Ok(src) => {
-                s.settings.romfs = Some(aocmm_core::nx::GameSource::romfs_dir());
+                s.settings.romfs = Some(acmm_core::nx::GameSource::romfs_dir());
                 s.settings.game_source = Some(src.clone());
                 s.save()?;
             }
@@ -1137,7 +1137,7 @@ fn index_thread(app: AppHandle, force: bool) {
         let source = app.state::<AppState>().lock().settings.game_source.clone();
         if let Some(src) = source.filter(|s| s.is_stale()) {
             log(&app2, Level::Info, "Your game files changed; reading them again…");
-            match aocmm_core::nx::GameSource::extract(src.files.clone(), src.keys.clone(), &mut |m| log(&app2, Level::Info, m)) {
+            match acmm_core::nx::GameSource::extract(src.files.clone(), src.keys.clone(), &mut |m| log(&app2, Level::Info, m)) {
                 Ok(fresh) => {
                     let state = app.state::<AppState>();
                     let mut s = state.lock();
@@ -1226,7 +1226,7 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                 Some(i) => Ok(i),
                 None => GameIndex::load_or_build(&romfs, false, &mut |m| log(&app_log, Level::Info, m)),
             };
-            let perf_patches = aocmm_core::perf::generate(&perf, &mut |m| log(&app_log, Level::Info, m));
+            let perf_patches = acmm_core::perf::generate(&perf, &mut |m| log(&app_log, Level::Info, m));
             match (index, perf_patches) {
                 (Ok(index), Ok(perf)) => merger::run(MergeJob { index, output, mods, perf }, tx),
                 (_, Err(e)) => {

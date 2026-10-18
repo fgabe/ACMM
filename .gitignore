@@ -1,5 +1,5 @@
 /target
-/aocmm-data
+/acmm-data
 *.zip
 *.7z
 node_modules

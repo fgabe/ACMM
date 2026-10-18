@@ -151,11 +151,11 @@ mod tests {
         assert_eq!(dlc_pack_of(b""), None);
     }
 
-    /// Needs a RomFS dump: `AOCMM_TEST_ROMFS=<romfs> cargo test -p aocmm-core -- --ignored`.
+    /// Needs a RomFS dump: `ACMM_TEST_ROMFS=<romfs> cargo test -p acmm-core -- --ignored`.
     #[test]
     #[ignore]
     fn real_dump_tags_dlc_assets() {
-        let Some(romfs) = std::env::var_os("AOCMM_TEST_ROMFS") else { return };
+        let Some(romfs) = std::env::var_os("ACMM_TEST_ROMFS") else { return };
         let idx = super::GameIndex::load_or_build(std::path::Path::new(&romfs), true, &mut |_| {}).unwrap();
         let mut per_pack = std::collections::BTreeMap::new();
         for &k in idx.dlc.values() {

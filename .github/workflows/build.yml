@@ -38,7 +38,7 @@ jobs:
       - name: Check frontend
         run: npm run check
       - name: Test core
-        run: cargo test -p aocmm-core --release
+        run: cargo test -p acmm-core --release
       - name: Build app
         run: npx tauri build
       - name: Collect

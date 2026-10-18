@@ -1,6 +1,6 @@
 //! Command-line mode, for scripting and for checking a dump without the GUI.
 
-use aocmm_core::{config, index::GameIndex, merger, mods, rdb};
+use acmm_core::{config, index::GameIndex, merger, mods, rdb};
 
 const HELP: &str = "\
 AoC Mod Manager - mod merger for Hyrule Warriors: Age of Calamity
@@ -114,7 +114,7 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let perf = aocmm_core::perf::generate(&settings.perf, &mut |s| println!("{s}"))?;
+    let perf = acmm_core::perf::generate(&settings.perf, &mut |s| println!("{s}"))?;
     let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
@@ -169,7 +169,7 @@ fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
     let (mut checked, mut mismatched) = (0, 0);
     if let Ok(rd) = std::fs::read_dir(asset.join("data")) {
         for f in rd.flatten() {
-            let Some(k) = aocmm_core::ktid::Ktid::from_file_name(&f.path()) else { continue };
+            let Some(k) = acmm_core::ktid::Ktid::from_file_name(&f.path()) else { continue };
             let Some(entry) = by_ktid.get(&k) else { continue };
             let bytes = std::fs::read(f.path())?;
             let Ok(Some(raw)) = rdb::unwrap_idrk(&bytes) else {
@@ -203,7 +203,7 @@ fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
 }
 
 fn game_files(args: &[String]) -> anyhow::Result<()> {
-    use aocmm_core::nx;
+    use acmm_core::nx;
     let mut paths = Vec::new();
     let mut keys = None;
     let mut out = None;
@@ -239,7 +239,7 @@ fn game_files(args: &[String]) -> anyhow::Result<()> {
 }
 
 fn extract_asset(args: &[String]) -> anyhow::Result<()> {
-    use aocmm_core::{assets, ktid::Ktid};
+    use acmm_core::{assets, ktid::Ktid};
     let mut out = std::path::PathBuf::from(".");
     let mut ktids = Vec::new();
     let mut it = args.iter();
@@ -277,7 +277,7 @@ fn check() -> anyhow::Result<()> {
     let mods: Vec<_> = library_in_profile(&settings, &settings.current_profile)?.into_iter().filter(|(_, e)| *e).map(|(m, _)| m).collect();
     let refs: Vec<&mods::InstalledMod> = mods.iter().collect();
     let output = settings.merged_output();
-    let issues = aocmm_core::check::check(&aocmm_core::check::CheckInput {
+    let issues = acmm_core::check::check(&acmm_core::check::CheckInput {
         index: index.as_ref(),
         game: settings.game_source.as_ref(),
         mods: &refs,

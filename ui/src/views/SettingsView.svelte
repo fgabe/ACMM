@@ -209,7 +209,7 @@
         <span class="path mono truncate" title={snap?.app_dir}>{snap?.app_dir}</span>
         <button class="btn" onclick={() => act.openFolder(snap?.app_dir)}>Open</button>
       </div>
-      <p class="muted small">An empty <span class="mono">portable.txt</span> next to the program keeps everything in an <span class="mono">aocmm-data</span> folder beside it instead.</p>
+      <p class="muted small">An empty <span class="mono">portable.txt</span> next to the program keeps everything in an <span class="mono">acmm-data</span> folder beside it instead.</p>
     </section>
 
     <section>

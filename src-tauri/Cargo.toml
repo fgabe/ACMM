@@ -8,7 +8,7 @@ description = "Mod manager and merger for Hyrule Warriors: Age of Calamity (Swit
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-aocmm-core = { path = "../crates/aocmm-core" }
+acmm-core = { path = "../crates/acmm-core" }
 anyhow = "1.0.104"
 base64 = "0.22"
 crossbeam-channel = "0.5.17"

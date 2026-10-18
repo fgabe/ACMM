@@ -249,7 +249,7 @@ mod tests {
         assert!(resolution_writes(tmpl, 100, 100).is_err());
     }
 
-    /// Downloads from GameBanana: `cargo test -p aocmm-core -- --ignored`.
+    /// Downloads from GameBanana: `cargo test -p acmm-core -- --ignored`.
     #[test]
     #[ignore]
     fn live_generate_everything() {

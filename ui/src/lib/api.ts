@@ -27,7 +27,7 @@ export type PerfSettings = {
   quality: 'default' | 'sharper' | 'improved';
 };
 
-/** GameBanana pages the Performance panel is built from (aocmm-core perf::SOURCE_MODS). */
+/** GameBanana pages the Performance panel is built from (acmm-core perf::SOURCE_MODS). */
 export const PERF_SOURCE_MODS = [505372, 505375, 505373];
 
 export type ModRow = {
@@ -173,7 +173,7 @@ export const api = {
   openPath: (path: string) => invoke<void>('open_path', { path }),
 };
 
-/** Same list as aocmm-core's category::CATEGORIES. */
+/** Same list as acmm-core's category::CATEGORIES. */
 export const CATEGORIES = ['Performance', 'Graphics', 'Quality of life', 'Gameplay', 'Costumes', 'Weapons', 'Characters', 'Enemies', 'Audio', 'Interface', 'Other'];
 
 export function shortDate(ts: number): string {
