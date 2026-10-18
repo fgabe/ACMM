@@ -17,7 +17,8 @@
   let search = $state('');
   let rows = $state<GbRow[] | null>(null);
   let listError = $state<string | null>(null);
-  let selectedId = $state<number | null>(null);
+  let selectedId = $state<number | null>(store.browseFocus);
+  store.browseFocus = null;
   let page = $state<GbPage | null>(null);
   let pageError = $state<string | null>(null);
   let shot = $state(0);

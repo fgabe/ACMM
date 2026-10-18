@@ -28,6 +28,8 @@ class Store {
   download = $state<DownloadProgress>(null);
   /** Bumped after installs so views showing GameBanana state refresh. */
   gbVersion = $state(0);
+  /** GameBanana mod to show when the Browse view opens. */
+  browseFocus = $state<number | null>(null);
   private queue: string[] = [];
   private toastId = 0;
 

@@ -524,6 +524,7 @@ pub fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
 
 fn clean_name(s: &str) -> String {
     let s = s.replace(['_', '-'], " ");
+    let s = s.trim().trim_start_matches(['[', '(']).trim_end_matches([']', ')']);
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.is_empty() { "Unnamed mod".into() } else { s }
 }

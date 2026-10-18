@@ -87,6 +87,29 @@
     editing = null;
   }
 
+  const isGb = $derived(sel?.gb_id != null);
+  let menu = $state<{ x: number; y: number; id: string } | null>(null);
+
+  function startEdit() {
+    if (sel) editing = { name: sel.name, version: sel.version, author: sel.author, category: sel.category, url: sel.url, description: sel.description };
+  }
+
+  function openOnGameBanana(gbId: number) {
+    store.browseFocus = gbId;
+    store.view = 'browse';
+  }
+
+  function openMenu(e: MouseEvent, id: string) {
+    e.preventDefault();
+    store.selectedId = id;
+    menu = { x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 240), id };
+  }
+
+  function menuAction(fn: () => void) {
+    menu = null;
+    fn();
+  }
+
   async function removeOption(index: number, label: string) {
     if (!sel) return;
     const id = sel.id;
@@ -116,7 +139,34 @@
   }
 </script>
 
-<svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} onkeydown={onKey} />
+<svelte:window
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+  onkeydown={(e) => (e.key === 'Escape' && menu ? (menu = null) : onKey(e))}
+  onclick={() => (menu = null)}
+  onblur={() => (menu = null)}
+/>
+
+{#if menu}
+  {@const m = store.mods.find((x) => x.id === menu!.id)}
+  {@const pos = store.mods.findIndex((x) => x.id === menu!.id)}
+  {#if m}
+    <div class="ctx" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+      <button role="menuitem" onclick={() => menuAction(() => toggle(m.id, !m.enabled))}>{m.enabled ? 'Disable' : 'Enable'}</button>
+      <div class="sep"></div>
+      <button role="menuitem" disabled={pos === 0} onclick={() => menuAction(() => move(m.id, 0))}>Move to top</button>
+      <button role="menuitem" disabled={pos === 0} onclick={() => menuAction(() => move(m.id, pos - 1))}>Move up<span class="kbd">Alt+↑</span></button>
+      <button role="menuitem" disabled={pos === store.mods.length - 1} onclick={() => menuAction(() => move(m.id, pos + 1))}>Move down<span class="kbd">Alt+↓</span></button>
+      <button role="menuitem" disabled={pos === store.mods.length - 1} onclick={() => menuAction(() => move(m.id, store.mods.length))}>Move to bottom</button>
+      <div class="sep"></div>
+      {#if m.gb_id != null}
+        <button role="menuitem" onclick={() => menuAction(() => openOnGameBanana(m.gb_id!))}>GameBanana page</button>
+      {/if}
+      <button role="menuitem" onclick={() => menuAction(() => api.getModDetails(m.id).then((d) => act.openFolder(d.dir)))}>Open folder</button>
+      <button role="menuitem" class="danger" onclick={() => menuAction(() => act.removeMod(m.id))}>Uninstall<span class="kbd">Del</span></button>
+    </div>
+  {/if}
+{/if}
 
 <div class="toolbar">
   <label for="profile" class="muted small">Profile</label>
@@ -181,6 +231,7 @@
               class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
               class:dragging={drag?.id === m.id}
               onclick={() => (store.selectedId = m.id)}
+              oncontextmenu={(e) => openMenu(e, m.id)}
             >
               <td class="c-grip">
                 <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag to reorder (or Alt+↑/↓)">
@@ -237,19 +288,29 @@
               <button class="btn primary" disabled={!editing.name.trim()} onclick={saveEdit}>Save</button>
             </div>
           {:else}
-            {#if preview}
+            {#if preview && isGb}
               <img class="preview" src={preview} alt="Preview for {sel.name}" />
-            {:else}
+            {:else if preview}
+              <button class="preview-btn" onclick={setImage} title="Change image">
+                <img class="preview" src={preview} alt="Preview for {sel.name}" />
+                <span class="overlay"><Icon name="image" size={16} />Change image</span>
+              </button>
+            {:else if !isGb}
               <button class="preview placeholder" onclick={setImage}><Icon name="image" size={22} />Add a preview image</button>
             {/if}
-            <h2>{sel.name}</h2>
+            <div class="title-row">
+              <h2>{sel.name}</h2>
+              {#if !isGb}
+                <button class="btn icon ghost" aria-label="Edit info" title="Edit info" onclick={startEdit}><Icon name="edit" size={15} /></button>
+              {/if}
+            </div>
             <dl>
               <dt>Version</dt><dd>{sel.version || '—'}</dd>
               <dt>Author</dt><dd class="truncate">{sel.author || '—'}</dd>
               <dt>Category</dt><dd>{sel.category || '—'}</dd>
               <dt>Size</dt><dd>{humanSize(sel.size)}</dd>
               <dt>Assets</dt><dd>{sel.assets}</dd>
-              {#if sel.url}<dt>Link</dt><dd><a href={sel.url} onclick={(e) => { e.preventDefault(); act.openLink(sel.url); }}>Mod page</a></dd>{/if}
+              {#if isGb}<dt>Source</dt><dd>GameBanana</dd>{:else if sel.url}<dt>Link</dt><dd><a href={sel.url} onclick={(e) => { e.preventDefault(); act.openLink(sel.url); }}>Mod page</a></dd>{/if}
             </dl>
             {#if details && Object.keys(details.patches).length}
               <div>
@@ -288,7 +349,11 @@
               {/each}
             </div>
           {/if}
-          <button class="btn" onclick={addOptionFromFile}><Icon name="plus" size={15} />Add option from file…</button>
+          {#if isGb}
+            <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />Get variants on GameBanana</button>
+          {:else}
+            <button class="btn" onclick={addOptionFromFile}><Icon name="plus" size={15} />Add option from file…</button>
+          {/if}
         {:else}
           {#if !details}
             <div class="state"><span class="spinner"></span>Loading…</div>
@@ -305,16 +370,12 @@
         <div class="spacer"></div>
         {#if !editing}
           <div class="actions">
-            <button class="btn" onclick={() => act.openFolder(details?.dir)}><Icon name="folder" size={15} />Open folder</button>
-            <button class="btn" onclick={() => (editing = { name: sel.name, version: sel.version, author: sel.author, category: sel.category, url: sel.url, description: sel.description })}><Icon name="edit" size={15} />Edit info</button>
-            <button class="btn" onclick={setImage}><Icon name="image" size={15} />Set image</button>
+            {#if isGb}
+              <button class="btn {sel.update ? 'primary' : ''}" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />{sel.update ? 'Get update' : 'GameBanana page'}</button>
+            {:else}
+              <button class="btn" onclick={() => act.openFolder(details?.dir)}><Icon name="folder" size={15} />Open folder</button>
+            {/if}
             <button class="btn danger" onclick={() => act.removeMod(sel.id)}><Icon name="trash" size={15} />Uninstall</button>
-          </div>
-          <div class="order-btns" aria-label="Priority">
-            <button class="btn icon" title="Move to top" aria-label="Move to top" onclick={() => move(sel.id, 0)}><Icon name="top" size={16} /></button>
-            <button class="btn icon" title="Move up (Alt+↑)" aria-label="Move up" onclick={() => move(sel.id, store.mods.findIndex((m) => m.id === sel.id) - 1)}><Icon name="up" size={16} /></button>
-            <button class="btn icon" title="Move down (Alt+↓)" aria-label="Move down" onclick={() => move(sel.id, store.mods.findIndex((m) => m.id === sel.id) + 1)}><Icon name="down" size={16} /></button>
-            <button class="btn icon" title="Move to bottom" aria-label="Move to bottom" onclick={() => move(sel.id, store.mods.length)}><Icon name="bottom" size={16} /></button>
           </div>
         {/if}
       </div>
@@ -739,12 +800,84 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-2);
   }
-  .order-btns {
+  .title-row {
     display: flex;
+    align-items: flex-start;
     gap: var(--space-2);
   }
-  .order-btns .btn {
+  .title-row h2 {
     flex: 1;
+    min-width: 0;
+  }
+  .preview-btn {
+    position: relative;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    border-radius: var(--radius);
+    flex-shrink: 0;
+  }
+  .preview-btn .overlay {
+    position: absolute;
+    inset: auto 8px 8px auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius);
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity var(--ease);
+  }
+  .preview-btn:hover .overlay,
+  .preview-btn:focus-visible .overlay {
+    opacity: 1;
+  }
+  .ctx {
+    position: fixed;
+    z-index: 40;
+    min-width: 210px;
+    padding: var(--space-1);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+  .ctx button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 30px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ctx button:hover:not(:disabled) {
+    background: var(--accent-soft);
+  }
+  .ctx button:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  .ctx button.danger {
+    color: var(--danger);
+  }
+  .ctx .sep {
+    height: 1px;
+    margin: var(--space-1) 0;
+    background: var(--line);
+  }
+  .kbd {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--muted);
   }
   @media (max-width: 1050px) {
     .c-cat,
