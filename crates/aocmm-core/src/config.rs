@@ -104,6 +104,9 @@ pub struct Profiles {
     /// What each profile looked like when it was last applied.
     #[serde(default)]
     pub applied: BTreeMap<String, Vec<ProfileMod>>,
+    /// Active option of each mod when the profile was last applied.
+    #[serde(default)]
+    pub applied_options: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Profiles {

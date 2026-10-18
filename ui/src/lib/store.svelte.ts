@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { api, type InstallPreview, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
+import { api, type DownloadProgress, type InstallPreview, type InstallTarget, type LogLine, type MergeDone, type Progress, type Snapshot } from './api';
 
 export type View = 'mods' | 'browse' | 'performance' | 'conflicts' | 'settings';
 export type Toast = { id: number; kind: 'ok' | 'warn' | 'error'; text: string };
@@ -25,6 +25,9 @@ class Store {
   dragOver = $state(false);
   bottomTab = $state<'log' | 'install' | 'deploy'>('log');
   bottomOpen = $state(true);
+  download = $state<DownloadProgress>(null);
+  /** Bumped after installs so views showing GameBanana state refresh. */
+  gbVersion = $state(0);
   private queue: string[] = [];
   private toastId = 0;
 
@@ -50,6 +53,7 @@ class Store {
       if (this.log.length > 3000) this.log.splice(0, 500);
     });
     await listen<Progress>('progress', (e) => (this.progress = e.payload));
+    await listen<DownloadProgress>('download-progress', (e) => (this.download = e.payload));
     await listen<MergeDone>('merge-done', (e) => {
       this.progress = null;
       if (e.payload.ok) {
@@ -131,22 +135,41 @@ class Store {
     if (!this.install) this.pump();
   }
 
-  async finishInstall(choice: number | null) {
+  async finishInstall(choices: number[] | null, target: InstallTarget = { kind: 'new' }) {
     const preview = this.install;
     this.install = null;
     if (!preview) return;
-    if (choice === null) {
+    if (choices === null) {
       await api.cancelInstall(preview.token);
     } else {
       this.installBusy++;
-      const id = await this.run(() => api.commitInstall(preview.token, choice, preview.meta));
+      const id = await this.run(() => api.commitInstall(preview.token, choices, preview.meta, target));
       this.installBusy--;
       if (id) {
         this.selectedId = id;
-        this.toast('ok', `Installed ${preview.meta.name}`);
+        this.gbVersion++;
+        const what = target.kind === 'replace' ? 'Updated' : target.kind === 'add_option' ? 'Added an option to' : 'Installed';
+        this.toast('ok', `${what} ${target.kind === 'new' ? preview.meta.name : (preview.existing?.name ?? preview.meta.name)}`);
       }
     }
     this.pump();
+  }
+
+  /** Download a GameBanana file and open the install dialog for it. */
+  async installFromGameBanana(modId: number, fileId: number) {
+    if (this.install || this.installBusy > 0) {
+      this.toast('warn', 'Finish the current install first.');
+      return;
+    }
+    this.installBusy++;
+    try {
+      this.install = await api.gbInstall(modId, fileId);
+    } catch (e) {
+      this.toast('error', errorText(e));
+    } finally {
+      this.installBusy--;
+      this.download = null;
+    }
   }
 
   get installing() {

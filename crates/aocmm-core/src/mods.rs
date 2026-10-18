@@ -3,6 +3,9 @@
 //! Every installed mod lives in `<app dir>/mods/<id>/`, laid out like an emulator mod
 //! (`romfs/`, `exefs/`), next to an `aocmm.json` metadata file. Loose asset files are
 //! always normalised into `romfs/asset/data/`.
+//!
+//! A mod with options (e.g. 720p / 1080p / 1440p variants from one download) keeps each
+//! option in `options/<dir>/` with the same layout; only the active one is merged.
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -30,6 +33,40 @@ pub struct ModMeta {
     /// Where it was installed from.
     pub source: String,
     pub installed_at: u64,
+    /// Alternative contents; empty means the content sits at the mod root.
+    pub options: Vec<ModOption>,
+    pub active_option: usize,
+    pub gamebanana: Option<GbLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ModOption {
+    pub label: String,
+    /// Folder name under `options/`.
+    pub dir: String,
+    /// GameBanana file this option was installed from.
+    pub gb_file: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GbLink {
+    pub mod_id: u64,
+    /// The page's last-modified time when it was installed or updated; newer means an update.
+    pub modified: i64,
+}
+
+/// Where a prepared install goes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InstallTarget {
+    /// A new mod. Several chosen candidates become its options.
+    New,
+    /// Extra options on an existing mod.
+    AddOption { id: String },
+    /// Replace one option's content (or the whole content of a mod without options).
+    Replace { id: String, option: usize },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,6 +97,39 @@ impl InstalledMod {
     pub fn save_meta(&self) -> Result<()> {
         write_json(&self.dir.join(META_FILE), &self.meta)
     }
+
+    /// Folder holding the active content (`romfs/`, `exefs/`).
+    pub fn content_root(&self) -> PathBuf {
+        content_root(&self.dir, &self.meta)
+    }
+
+    pub fn set_active_option(&mut self, index: usize) -> Result<()> {
+        ensure!(index < self.meta.options.len(), "no such option");
+        self.meta.active_option = index;
+        self.save_meta()?;
+        self.contents = scan_mod(&self.content_root());
+        Ok(())
+    }
+
+    pub fn remove_option(&mut self, index: usize) -> Result<()> {
+        ensure!(index < self.meta.options.len(), "no such option");
+        ensure!(self.meta.options.len() > 1, "a mod needs at least one option; uninstall it instead");
+        let opt = self.meta.options.remove(index);
+        let _ = std::fs::remove_dir_all(self.dir.join("options").join(&opt.dir));
+        if self.meta.active_option >= index && self.meta.active_option > 0 {
+            self.meta.active_option -= 1;
+        }
+        self.save_meta()?;
+        self.contents = scan_mod(&self.content_root());
+        Ok(())
+    }
+}
+
+fn content_root(dir: &Path, meta: &ModMeta) -> PathBuf {
+    match meta.options.get(meta.active_option).or(meta.options.first()) {
+        Some(opt) => dir.join("options").join(&opt.dir),
+        None => dir.to_path_buf(),
+    }
 }
 
 pub fn load_library() -> Vec<InstalledMod> {
@@ -72,7 +142,7 @@ pub fn load_library() -> Vec<InstalledMod> {
         }
         let id = entry.file_name().to_string_lossy().to_string();
         let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
-        let contents = scan_mod(&dir);
+        let contents = scan_mod(&content_root(&dir, &meta));
         mods.push(InstalledMod { id, dir, meta, contents });
     }
     mods
@@ -183,25 +253,82 @@ pub fn prepare_install(source: &Path) -> Result<PreparedInstall> {
     Ok(prepared)
 }
 
-/// Copy the chosen candidate into the library and return the new mod's id.
-pub fn commit_install(prepared: &PreparedInstall, candidate: usize, meta: ModMeta) -> Result<String> {
-    let cand = prepared.candidates.get(candidate).context("invalid option")?;
+/// Copy the chosen candidates into the library and return the mod's id.
+/// `gb_file` is the GameBanana file the archive came from, if any.
+pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMeta, target: InstallTarget, gb_file: Option<u64>) -> Result<String> {
+    ensure!(!chosen.is_empty(), "nothing selected to install");
+    let cands: Vec<&Candidate> = chosen
+        .iter()
+        .map(|&i| prepared.candidates.get(i).context("invalid option"))
+        .collect::<Result<_>>()?;
+    match target {
+        InstallTarget::New => install_new(prepared, &cands, meta, gb_file),
+        InstallTarget::AddOption { id } => {
+            let mut m = load_one(&id)?;
+            if m.meta.options.is_empty() {
+                convert_to_options(&mut m)?;
+            }
+            let first_new = m.meta.options.len();
+            for c in &cands {
+                let opt = new_option(prepared, c, gb_file);
+                copy_candidate(c, &m.dir.join("options").join(&opt.dir))?;
+                m.meta.options.push(opt);
+            }
+            m.meta.active_option = first_new;
+            if meta.gamebanana.is_some() {
+                m.meta.gamebanana = meta.gamebanana.clone();
+            }
+            m.save_meta()?;
+            Ok(m.id)
+        }
+        InstallTarget::Replace { id, option } => {
+            let mut m = load_one(&id)?;
+            let c = cands[0];
+            let root = if m.meta.options.is_empty() {
+                m.dir.clone()
+            } else {
+                let opt = m.meta.options.get_mut(option).context("no such option")?;
+                opt.gb_file = gb_file.or(opt.gb_file);
+                m.dir.join("options").join(&opt.dir)
+            };
+            for sub in ["romfs", "exefs"] {
+                let p = root.join(sub);
+                if p.exists() {
+                    std::fs::remove_dir_all(&p)?;
+                }
+            }
+            copy_candidate(c, &root)?;
+            if !meta.version.is_empty() {
+                m.meta.version = meta.version.clone();
+            }
+            if meta.gamebanana.is_some() {
+                m.meta.gamebanana = meta.gamebanana.clone();
+            }
+            m.meta.installed_at = now_secs();
+            m.save_meta()?;
+            Ok(m.id)
+        }
+    }
+}
+
+fn install_new(prepared: &PreparedInstall, cands: &[&Candidate], meta: ModMeta, gb_file: Option<u64>) -> Result<String> {
     let id = format!("{}-{}", slug(&meta.name), unique_suffix());
     let dest = mods_dir().join(&id);
     std::fs::create_dir_all(&dest)?;
 
     let result = (|| -> Result<()> {
-        if let Some(romfs) = &cand.romfs {
-            copy_tree(romfs, &dest.join("romfs"))?;
-        }
-        if let Some(exefs) = &cand.exefs {
-            copy_tree(exefs, &dest.join("exefs"))?;
-        }
-        if let Some(loose) = &cand.loose_data {
-            copy_tree(loose, &dest.join("romfs/asset/data"))?;
-        }
-
         let mut meta = meta.clone();
+        meta.options.clear();
+        meta.active_option = 0;
+        if cands.len() == 1 && gb_file.is_none() {
+            copy_candidate(cands[0], &dest)?;
+        } else {
+            for c in cands {
+                let opt = new_option(prepared, c, gb_file);
+                copy_candidate(c, &dest.join("options").join(&opt.dir))?;
+                meta.options.push(opt);
+            }
+        }
         meta.installed_at = now_secs();
         if let Some(preview) = &prepared.preview {
             let ext = preview.extension().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -216,6 +343,53 @@ pub fn commit_install(prepared: &PreparedInstall, candidate: usize, meta: ModMet
         return Err(e);
     }
     Ok(id)
+}
+
+fn load_one(id: &str) -> Result<InstalledMod> {
+    ensure!(!id.contains(['/', '\\']) && !id.contains(".."), "invalid mod id");
+    let dir = mods_dir().join(id);
+    let meta: ModMeta = read_json(&dir.join(META_FILE))?;
+    let contents = scan_mod(&content_root(&dir, &meta));
+    Ok(InstalledMod { id: id.to_string(), dir, meta, contents })
+}
+
+/// Move a plain mod's content into `options/` so more options can sit beside it.
+fn convert_to_options(m: &mut InstalledMod) -> Result<()> {
+    let opt = ModOption { label: if m.meta.version.is_empty() { "Original".into() } else { format!("Original ({})", m.meta.version) }, dir: format!("opt-{}", unique_suffix()), gb_file: None };
+    let dest = m.dir.join("options").join(&opt.dir);
+    std::fs::create_dir_all(&dest)?;
+    for sub in ["romfs", "exefs"] {
+        let p = m.dir.join(sub);
+        if p.exists() {
+            std::fs::rename(&p, dest.join(sub))?;
+        }
+    }
+    m.meta.options.push(opt);
+    m.meta.active_option = 0;
+    Ok(())
+}
+
+fn new_option(prepared: &PreparedInstall, c: &Candidate, gb_file: Option<u64>) -> ModOption {
+    let label = if c.label == "." {
+        clean_name(&prepared.source.file_stem().unwrap_or_default().to_string_lossy())
+    } else {
+        clean_name(c.label.rsplit('/').next().unwrap_or(&c.label))
+    };
+    ModOption { label, dir: format!("opt-{}", unique_suffix()), gb_file }
+}
+
+fn copy_candidate(c: &Candidate, dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest)?;
+    if let Some(romfs) = &c.romfs {
+        copy_tree(romfs, &dest.join("romfs"))?;
+    }
+    if let Some(exefs) = &c.exefs {
+        copy_tree(exefs, &dest.join("exefs"))?;
+    }
+    if let Some(loose) = &c.loose_data {
+        copy_tree(loose, &dest.join("romfs/asset/data"))?;
+    }
+    Ok(())
 }
 
 fn has_asset_files(dir: &Path) -> bool {
@@ -372,8 +546,10 @@ fn now_secs() -> u64 {
 }
 
 fn unique_suffix() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{:x}", (nanos as u64) ^ (std::process::id() as u64) << 48)
+    format!("{:x}{n:x}", (nanos as u64) ^ (std::process::id() as u64) << 48)
 }
 
 #[cfg(test)]
@@ -392,6 +568,48 @@ mod tests {
         let labels: Vec<_> = c.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"Mod/Option A") && labels.contains(&"Mod/Option B"));
         assert!(labels.contains(&"Other") && labels.contains(&"Loose"));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn options_lifecycle() {
+        let tmp = std::env::temp_dir().join(format!("aocmm-opt-{}", unique_suffix()));
+        // SAFETY: only this test reads AOCMM_HOME.
+        unsafe { std::env::set_var("AOCMM_HOME", tmp.join("home")) };
+        let src = |name: &str, ktid: &str| {
+            let d = tmp.join("src").join(name);
+            std::fs::create_dir_all(d.join("romfs/asset/data")).unwrap();
+            std::fs::write(d.join("romfs/asset/data").join(ktid), name).unwrap();
+            d
+        };
+        let k = |s: &str| Ktid::from_file_name(Path::new(s)).unwrap();
+
+        // A plain install, then a second option added to it.
+        let a = prepare_install(&src("720p", "0x00000001.file")).unwrap();
+        let id = commit_install(&a, &[0], a.meta.clone(), InstallTarget::New, None).unwrap();
+        let b = prepare_install(&src("1080p", "0x00000002.file")).unwrap();
+        let id2 = commit_install(&b, &[0], b.meta.clone(), InstallTarget::AddOption { id: id.clone() }, Some(42)).unwrap();
+        assert_eq!(id, id2);
+
+        let mut m = load_one(&id).unwrap();
+        assert_eq!(m.meta.options.len(), 2);
+        assert_eq!(m.meta.active_option, 1, "the new option becomes active");
+        assert!(m.contents.data.contains_key(&k("0x00000002.file")) && !m.contents.data.contains_key(&k("0x00000001.file")));
+
+        m.set_active_option(0).unwrap();
+        assert!(m.contents.data.contains_key(&k("0x00000001.file")));
+
+        // Replacing option 1 swaps its files.
+        let c = prepare_install(&src("1080p-v2", "0x00000003.file")).unwrap();
+        commit_install(&c, &[0], c.meta.clone(), InstallTarget::Replace { id: id.clone(), option: 1 }, Some(43)).unwrap();
+        let mut m = load_one(&id).unwrap();
+        m.set_active_option(1).unwrap();
+        assert_eq!(m.contents.data.keys().copied().collect::<Vec<_>>(), vec![k("0x00000003.file")]);
+        assert_eq!(m.meta.options[1].gb_file, Some(43));
+
+        m.remove_option(0).unwrap();
+        assert_eq!(m.meta.options.len(), 1);
+        assert!(m.remove_option(0).is_err(), "the last option can't be removed");
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

@@ -2,6 +2,7 @@
   import { store } from '../lib/store.svelte';
 
   const enabled = $derived(store.mods.filter((m) => m.enabled).length);
+  const updates = $derived(store.mods.filter((m) => m.update).length);
 </script>
 
 <footer>
@@ -13,6 +14,9 @@
   {:else}
     <span>{enabled} of {store.mods.length} mods enabled</span>
     <span class="truncate">Output: {store.snap?.merged_output ?? 'not set'}</span>
+  {/if}
+  {#if updates}
+    <button class="upd" onclick={() => (store.view = 'browse')}>GameBanana: {updates} update{updates === 1 ? '' : 's'}</button>
   {/if}
   <span class="right">
     {#if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
@@ -33,6 +37,16 @@
   }
   .right {
     margin-left: auto;
+    white-space: nowrap;
+  }
+  .upd {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 0;
     white-space: nowrap;
   }
   .progress {

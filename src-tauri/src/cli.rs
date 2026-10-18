@@ -92,7 +92,7 @@ fn install(path: Option<&String>) -> anyhow::Result<()> {
             println!("  - {}", c.label);
         }
     }
-    let id = mods::commit_install(&prepared, 0, prepared.meta.clone())?;
+    let id = mods::commit_install(&prepared, &[0], prepared.meta.clone(), mods::InstallTarget::New, None)?;
     println!("Installed '{}' as {id}", prepared.meta.name);
     Ok(())
 }

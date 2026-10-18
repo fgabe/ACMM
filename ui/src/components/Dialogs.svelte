@@ -1,27 +1,41 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
+  import type { InstallTarget } from '../lib/api';
   import { store } from '../lib/store.svelte';
 
   const install = $derived(store.install);
-  let choice = $state(0);
+  let chosen = $state<number[]>([0]);
+  let kind = $state<'new' | 'add_option' | 'replace'>('new');
+  let targetId = $state('');
+  let replaceIdx = $state(0);
   let lastToken = 0;
 
-  // Reset the option picker for each new install.
+  // Reset the dialog for each new install, defaulting to the mod from the same GameBanana page.
   $effect(() => {
-    if (install && install.token !== lastToken) {
-      lastToken = install.token;
-      choice = 0;
-    }
+    if (!install || install.token === lastToken) return;
+    lastToken = install.token;
+    chosen = [0];
+    const ex = install.existing;
+    targetId = ex?.id ?? store.mods[0]?.id ?? '';
+    replaceIdx = ex?.same_file ?? 0;
+    kind = ex ? (ex.same_file !== null ? 'replace' : 'add_option') : 'new';
   });
 
-  function pickOption(i: number) {
-    if (!install) return;
-    choice = i;
-    const label = install.options[i];
-    const suffix = label.split('/').pop() ?? label;
-    const base = install.meta.name.replace(/ \(.*\)$/, '');
-    install.meta.name = suffix === '.' || suffix.toLowerCase() === base.toLowerCase() ? base : `${base} (${suffix})`;
+  const targetMod = $derived(store.mods.find((m) => m.id === targetId));
+  const targetOptions = $derived(targetMod ? (targetMod.options.length ? targetMod.options : ['Current content']) : []);
+
+  function toggleChoice(i: number, on: boolean) {
+    chosen = on ? [...new Set([...chosen, i])].sort((a, b) => a - b) : chosen.filter((c) => c !== i);
+    if (kind === 'replace' && chosen.length > 1) kind = 'add_option';
   }
+
+  function target(): InstallTarget {
+    if (kind === 'new' || !targetId) return { kind: 'new' };
+    if (kind === 'add_option') return { kind: 'add_option', id: targetId };
+    return { kind: 'replace', id: targetId, option: replaceIdx };
+  }
+
+  const canInstall = $derived(!!install && chosen.length > 0 && (kind !== 'new' ? !!targetId : !!install.meta.name.trim()));
 
   function closeConfirm(ok: boolean) {
     const r = store.confirmReq;
@@ -37,41 +51,79 @@
 </script>
 
 {#if install}
-  <Modal title="Install mod" width={560} onclose={() => store.finishInstall(null)}>
+  <Modal title={install.meta.source?.startsWith('GameBanana') ? 'Install from GameBanana' : 'Install mod'} width={580} onclose={() => store.finishInstall(null)}>
     <p class="muted mono truncate" title={install.source}>{install.source}</p>
-    {#if install.preview}
+    {#if install.preview && kind === 'new'}
       <img src={install.preview} alt="Preview for {install.meta.name}" class="preview" />
     {/if}
+
     {#if install.options.length > 1}
       <fieldset>
-        <legend>This download has {install.options.length} options. Pick one:</legend>
+        <legend>This download has {install.options.length} variants. Pick the ones to install:</legend>
         <div class="options">
           {#each install.options as opt, i (i)}
             <label class="option">
-              <input type="radio" name="opt" checked={choice === i} onchange={() => pickOption(i)} />
+              <input type="checkbox" checked={chosen.includes(i)} onchange={(e) => toggleChoice(i, e.currentTarget.checked)} />
               <span class="truncate">{opt}</span>
             </label>
           {/each}
         </div>
+        <div class="row-links">
+          <button class="link" onclick={() => (chosen = install.options.map((_, i) => i))}>Select all</button>
+          <button class="link" onclick={() => (chosen = [])}>None</button>
+          {#if chosen.length > 1}<span class="muted">· installs as one mod with {chosen.length} options</span>{/if}
+        </div>
       </fieldset>
     {/if}
-    <div class="grid">
-      <label for="in-name">Name</label>
-      <input id="in-name" class="field" bind:value={install.meta.name} />
-      <label for="in-version">Version</label>
-      <input id="in-version" class="field" bind:value={install.meta.version} placeholder="1.0" />
-      <label for="in-author">Author</label>
-      <input id="in-author" class="field" bind:value={install.meta.author} />
-      <label for="in-cat">Category</label>
-      <input id="in-cat" class="field" bind:value={install.meta.category} placeholder="Costumes, Weapons, Performance…" />
-      <label for="in-url">Link</label>
-      <input id="in-url" class="field" bind:value={install.meta.url} placeholder="https://gamebanana.com/mods/…" />
-    </div>
-    <label for="in-desc" class="eyebrow">Description</label>
-    <textarea id="in-desc" class="field" rows="3" bind:value={install.meta.description}></textarea>
+
+    {#if store.mods.length}
+      <fieldset>
+        <legend>Install as</legend>
+        <label class="option"><input type="radio" name="kind" checked={kind === 'new'} onchange={() => (kind = 'new')} />A new mod</label>
+        <label class="option">
+          <input type="radio" name="kind" checked={kind === 'add_option'} onchange={() => (kind = 'add_option')} />
+          {chosen.length > 1 ? 'New options of' : 'A new option of'}
+        </label>
+        <label class="option" class:disabled={chosen.length > 1}>
+          <input type="radio" name="kind" disabled={chosen.length > 1} checked={kind === 'replace'} onchange={() => (kind = 'replace')} />
+          An update that replaces an option of
+        </label>
+        {#if kind !== 'new'}
+          <div class="target">
+            <select class="field" bind:value={targetId} aria-label="Mod">
+              {#each store.mods as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+            </select>
+            {#if kind === 'replace'}
+              <select class="field" bind:value={replaceIdx} aria-label="Option to replace">
+                {#each targetOptions as o, i (i)}<option value={i}>{o}</option>{/each}
+              </select>
+            {/if}
+          </div>
+        {/if}
+      </fieldset>
+    {/if}
+
+    {#if kind === 'new'}
+      <div class="grid">
+        <label for="in-name">Name</label>
+        <input id="in-name" class="field" bind:value={install.meta.name} />
+        <label for="in-version">Version</label>
+        <input id="in-version" class="field" bind:value={install.meta.version} placeholder="1.0" />
+        <label for="in-author">Author</label>
+        <input id="in-author" class="field" bind:value={install.meta.author} />
+        <label for="in-cat">Category</label>
+        <input id="in-cat" class="field" bind:value={install.meta.category} placeholder="Costumes, Weapons, Performance…" />
+        <label for="in-url">Link</label>
+        <input id="in-url" class="field" bind:value={install.meta.url} placeholder="https://gamebanana.com/mods/…" />
+      </div>
+      <label for="in-desc" class="eyebrow">Description</label>
+      <textarea id="in-desc" class="field" rows="3" bind:value={install.meta.description}></textarea>
+    {/if}
     {#snippet footer()}
       <button class="btn" onclick={() => store.finishInstall(null)}>Cancel</button>
-      <button class="btn primary" disabled={!install.meta.name.trim()} onclick={() => store.finishInstall(choice)}>Install</button>
+      <button class="btn primary" disabled={!canInstall} onclick={() => store.finishInstall(chosen, target())}>
+        {kind === 'replace' ? 'Update' : kind === 'add_option' ? 'Add' : 'Install'}
+      </button>
     {/snippet}
   </Modal>
 {/if}
@@ -141,6 +193,33 @@
   }
   .option input {
     accent-color: var(--accent);
+  }
+  .option.disabled {
+    color: var(--muted);
+  }
+  .row-links {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: 4px;
+    font-size: 12.5px;
+  }
+  .link {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--accent);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .target {
+    display: flex;
+    gap: var(--space-2);
+    padding: 4px 0 4px 24px;
+  }
+  .target select {
+    flex: 1;
+    min-width: 0;
   }
   .grid {
     display: grid;

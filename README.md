@@ -9,8 +9,11 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 ## Features
 
+- Browse Age of Calamity mods on GameBanana in the app: screenshots, descriptions, one-click install
+  (MD5-checked downloads) and update notifications
 - Install mods from `.zip`, `.7z` or folders, or drag and drop them onto the window
-- Detects mods with several options (`Option A/romfs`, `Option B/romfs`, …) and lets you pick one
+- Mod options: downloads with several variants (720p / 1080p / 1440p…) install as one mod whose active
+  option you can switch, and GameBanana updates replace the matching option in place
 - Imports mods already sitting in your emulator's mod folder
 - Priority ordering by drag and drop (higher in the list wins), enable/disable toggles
 - Profiles (separate load orders and enabled sets)

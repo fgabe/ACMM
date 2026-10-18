@@ -87,6 +87,19 @@
     editing = null;
   }
 
+  async function removeOption(index: number, label: string) {
+    if (!sel) return;
+    const id = sel.id;
+    if (await store.confirm('Remove option?', `"${label}" will be deleted from this mod.`, 'Remove', true)) {
+      await store.run(() => api.removeOption(id, index));
+    }
+  }
+
+  async function addOptionFromFile() {
+    const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
+    if (picked) store.queueInstall(picked);
+  }
+
   async function setImage() {
     if (!sel) return;
     const id = sel.id;
@@ -187,7 +200,7 @@
                 >
               </td>
               <td class="c-pos mono muted">{i + 1}</td>
-              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
+              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
               <td class="c-ver mono soft truncate">{m.version || '—'}</td>
               <td class="c-cat soft truncate">{m.category || '—'}</td>
               <td class="c-status {st.cls}">{st.text}</td>
@@ -256,10 +269,26 @@
             {#if sel.description}<p class="desc">{sel.description}</p>{/if}
           {/if}
         {:else if detailTab === 'options'}
-          <div class="empty small-empty">
-            <p>This mod has no options.</p>
-            <p class="muted">Mods that ship several variants (like 720p / 1080p / 1440p) will let you switch between them here.</p>
-          </div>
+          {#if sel.options.length === 0}
+            <div class="empty small-empty">
+              <p>This mod has no options.</p>
+              <p class="muted">Downloads with several variants (like 720p / 1080p / 1440p) install as options you can switch between here. You can also add a variant from a file.</p>
+            </div>
+          {:else}
+            <p class="muted small-text">Only the selected option is merged. Switching marks the profile as changed; Apply to use it.</p>
+            <div class="opt-list" role="radiogroup" aria-label="Options of {sel.name}">
+              {#each sel.options as label, i (i)}
+                <div class="opt" class:on={sel.active_option === i}>
+                  <button role="radio" aria-checked={sel.active_option === i} class="opt-pick" onclick={() => store.run(() => api.setOption(sel.id, i))}>
+                    <span class="radio" aria-hidden="true"><span></span></span>
+                    <span class="truncate">{label}</span>
+                  </button>
+                  <button class="btn icon ghost" aria-label="Remove option {label}" title="Remove this option" disabled={sel.options.length < 2} onclick={() => removeOption(i, label)}><Icon name="trash" size={14} /></button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <button class="btn" onclick={addOptionFromFile}><Icon name="plus" size={15} />Add option from file…</button>
         {:else}
           {#if !details}
             <div class="state"><span class="spinner"></span>Loading…</div>
@@ -621,6 +650,79 @@
   }
   .small-empty {
     padding: var(--space-5) var(--space-2);
+  }
+  .badge-upd,
+  .badge-opt {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--warn-line);
+    color: var(--warn);
+  }
+  .badge-opt {
+    border-color: var(--line);
+    color: var(--muted);
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small-text {
+    margin: 0;
+    font-size: 12.5px;
+  }
+  .opt-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .opt {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding-right: var(--space-1);
+  }
+  .opt + .opt {
+    border-top: 1px solid var(--line);
+  }
+  .opt.on {
+    background: var(--accent-soft);
+  }
+  .opt-pick {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 var(--space-3);
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .opt.on .radio {
+    border-color: var(--accent);
+  }
+  .opt.on .radio span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
   }
   .files {
     list-style: none;

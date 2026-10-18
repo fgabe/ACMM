@@ -8,6 +8,7 @@
   import { store } from './lib/store.svelte';
   import ComingSoon from './views/ComingSoon.svelte';
   import ConflictsView from './views/ConflictsView.svelte';
+  import BrowseView from './views/BrowseView.svelte';
   import ModsView from './views/ModsView.svelte';
   import SettingsView from './views/SettingsView.svelte';
 
@@ -39,7 +40,7 @@
         {:else if store.view === 'settings'}
           <SettingsView />
         {:else if store.view === 'browse'}
-          <ComingSoon title="Browse GameBanana" body="Search, preview and install Age of Calamity mods straight from GameBanana. Coming in the next update." />
+          <BrowseView />
         {:else}
           <ComingSoon title="Performance" body="FPS, resolution and graphics patches generated for your exact game version. Coming in the next update." />
         {/if}
@@ -52,7 +53,7 @@
     <div class="drop-overlay" aria-hidden="true"><span>Drop to install</span></div>
   {/if}
   {#if store.installing && !store.install}
-    <div class="busy" role="status"><span class="spinner"></span>Preparing mod…</div>
+    <div class="busy" role="status"><span class="spinner"></span>{store.download ? `Downloading ${store.download.file}… ${Math.round((store.download.received / Math.max(store.download.total, 1)) * 100)}%` : 'Preparing mod…'}</div>
   {/if}
   <Dialogs />
   <Toasts />

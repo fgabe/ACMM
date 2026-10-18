@@ -23,6 +23,7 @@ fn main() {
         .manage(commands::AppState::load())
         .setup(|app| {
             commands::start_index(app.handle().clone());
+            commands::start_update_check(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +45,11 @@ fn main() {
             commands::remove_mod,
             commands::update_meta,
             commands::set_preview_image,
+            commands::set_option,
+            commands::remove_option,
+            commands::gb_list,
+            commands::gb_page,
+            commands::gb_install,
             commands::get_conflicts,
             commands::update_settings,
             commands::set_romfs,

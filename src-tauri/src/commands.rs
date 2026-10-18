@@ -6,7 +6,8 @@
 use aocmm_core::config::{self, ProfileMod, Profiles, Settings, DEFAULT_PROFILE};
 use aocmm_core::index::GameIndex;
 use aocmm_core::merger::{self, ConflictKind, Event, Level, MergeJob};
-use aocmm_core::mods::{self, InstalledMod, ModMeta, PreparedInstall};
+use aocmm_core::gamebanana as gb;
+use aocmm_core::mods::{self, GbLink, InstallTarget, InstalledMod, ModMeta, PreparedInstall};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -43,7 +44,9 @@ struct Inner {
     index: Option<GameIndex>,
     index_loading: bool,
     index_error: Option<String>,
-    prepared: HashMap<u64, PreparedInstall>,
+    prepared: HashMap<u64, Pending>,
+    /// Installed mod id -> newer GameBanana modification time.
+    gb_updates: HashMap<String, i64>,
     next_token: u64,
     merging: bool,
     log: Vec<LogLine>,
@@ -136,6 +139,10 @@ pub struct ModRow {
     unknown: usize,
     wins: usize,
     loses: usize,
+    options: Vec<String>,
+    active_option: usize,
+    gb_id: Option<u64>,
+    update: bool,
 }
 
 #[derive(Serialize)]
@@ -197,6 +204,10 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
                 unknown: s.index.as_ref().map_or(0, |i| m.contents.data.keys().filter(|k| !i.contains(**k)).count()),
                 wins,
                 loses,
+                options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
+                active_option: m.meta.active_option,
+                gb_id: m.meta.gamebanana.as_ref().map(|g| g.mod_id),
+                update: s.gb_updates.contains_key(&m.id),
             }
         })
         .collect();
@@ -207,7 +218,13 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         settings: s.settings.clone(),
         profiles: s.profiles.profiles.keys().cloned().collect(),
         mods,
-        pending: s.profiles.pending(&s.settings.current_profile),
+        pending: {
+            let profile = &s.settings.current_profile;
+            let switched = s.profiles.applied_options.get(profile).map_or(0, |applied| {
+                enabled.iter().filter(|m| applied.get(&m.id).is_some_and(|&o| o != m.meta.active_option)).count()
+            });
+            s.profiles.pending(profile) + switched
+        },
         merging: s.merging,
         index: IndexStatus {
             ready: s.index.is_some(),
@@ -411,6 +428,30 @@ pub fn profile_delete(app: AppHandle, state: State<'_, AppState>, name: String) 
 
 // ---------- installing ----------
 
+/// GameBanana context carried by an install that came from the browser.
+#[derive(Clone)]
+pub struct GbContext {
+    mod_id: u64,
+    file_id: u64,
+    modified: i64,
+}
+
+pub struct Pending {
+    prepared: PreparedInstall,
+    gb: Option<GbContext>,
+}
+
+#[derive(Serialize)]
+pub struct ExistingMod {
+    id: String,
+    name: String,
+    options: Vec<String>,
+    /// Option that came from the same GameBanana file, if any.
+    same_file: Option<usize>,
+    /// GameBanana file each option was installed from.
+    gb_files: Vec<Option<u64>>,
+}
+
 #[derive(Serialize)]
 pub struct InstallPreview {
     token: u64,
@@ -418,6 +459,8 @@ pub struct InstallPreview {
     options: Vec<String>,
     meta: ModMeta,
     preview: Option<String>,
+    /// Installed mod from the same GameBanana page, offered as a target.
+    existing: Option<ExistingMod>,
 }
 
 fn image_data_url(path: &std::path::Path) -> Option<String> {
@@ -434,6 +477,32 @@ fn image_data_url(path: &std::path::Path) -> Option<String> {
     Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+fn register_pending(app: &AppHandle, prepared: PreparedInstall, gb: Option<GbContext>) -> InstallPreview {
+    let state = app.state::<AppState>();
+    let mut s = state.lock();
+    s.next_token += 1;
+    let token = s.next_token;
+    let existing = gb.as_ref().and_then(|g| {
+        s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == g.mod_id)).map(|m| ExistingMod {
+            id: m.id.clone(),
+            name: m.meta.name.clone(),
+            options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
+            same_file: m.meta.options.iter().position(|o| o.gb_file == Some(g.file_id)),
+            gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
+        })
+    });
+    let preview = InstallPreview {
+        token,
+        source: prepared.source.display().to_string(),
+        options: prepared.candidates.iter().map(|c| c.label.clone()).collect(),
+        meta: prepared.meta.clone(),
+        preview: prepared.preview.as_deref().and_then(image_data_url),
+        existing,
+    };
+    s.prepared.insert(token, Pending { prepared, gb });
+    preview
+}
+
 #[tauri::command]
 pub async fn prepare_install(app: AppHandle, path: String) -> CmdResult<InstallPreview> {
     let src = PathBuf::from(&path);
@@ -441,26 +510,20 @@ pub async fn prepare_install(app: AppHandle, path: String) -> CmdResult<InstallP
         .await
         .map_err(err)?
         .map_err(|e| format!("{e:#}"))?;
-    let state = app.state::<AppState>();
-    let mut s = state.lock();
-    s.next_token += 1;
-    let token = s.next_token;
-    let preview = InstallPreview {
-        token,
-        source: prepared.source.display().to_string(),
-        options: prepared.candidates.iter().map(|c| c.label.clone()).collect(),
-        meta: prepared.meta.clone(),
-        preview: prepared.preview.as_deref().and_then(image_data_url),
-    };
-    s.prepared.insert(token, prepared);
-    Ok(preview)
+    Ok(register_pending(&app, prepared, None))
 }
 
 #[tauri::command]
-pub async fn commit_install(app: AppHandle, token: u64, choice: usize, meta: ModMeta) -> CmdResult<String> {
-    let prepared = app.state::<AppState>().lock().prepared.remove(&token).ok_or("install expired; try again")?;
+pub async fn commit_install(app: AppHandle, token: u64, choices: Vec<usize>, meta: ModMeta, target: InstallTarget) -> CmdResult<String> {
+    let pending = app.state::<AppState>().lock().prepared.remove(&token).ok_or("install expired; try again")?;
     let name = meta.name.clone();
-    let id = tauri::async_runtime::spawn_blocking(move || mods::commit_install(&prepared, choice, meta))
+    let mut meta = meta;
+    if let Some(g) = &pending.gb {
+        meta.gamebanana = Some(GbLink { mod_id: g.mod_id, modified: g.modified });
+    }
+    let gb_file = pending.gb.as_ref().map(|g| g.file_id);
+    let is_new = matches!(target, InstallTarget::New);
+    let id = tauri::async_runtime::spawn_blocking(move || mods::commit_install(&pending.prepared, &choices, meta, target, gb_file))
         .await
         .map_err(err)?
         .map_err(|e| format!("{e:#}"))?;
@@ -468,9 +531,11 @@ pub async fn commit_install(app: AppHandle, token: u64, choice: usize, meta: Mod
         let state = app.state::<AppState>();
         let mut s = state.lock();
         s.reload_library();
-        if let Some(pm) = s.order_mut().iter_mut().find(|p| p.id == id) {
-            pm.enabled = true;
-        }
+        if is_new
+            && let Some(pm) = s.order_mut().iter_mut().find(|p| p.id == id) {
+                pm.enabled = true;
+            }
+        s.gb_updates.remove(&id);
         s.save()?;
     }
     log(&app, Level::Success, format!("Installed {name}"));
@@ -500,7 +565,7 @@ pub async fn import_folder(app: AppHandle, dir: String) -> CmdResult<usize> {
     let count = tauri::async_runtime::spawn_blocking(move || {
         let mut n = 0;
         for p in entries {
-            match mods::prepare_install(&p).and_then(|prep| mods::commit_install(&prep, 0, prep.meta.clone())) {
+            match mods::prepare_install(&p).and_then(|prep| mods::commit_install(&prep, &[0], prep.meta.clone(), InstallTarget::New, None)) {
                 Ok(_) => {
                     n += 1;
                     log(&app2, Level::Success, format!("Imported {}", p.display()));
@@ -565,6 +630,190 @@ pub fn set_preview_image(app: AppHandle, state: State<'_, AppState>, id: String,
     drop(s);
     changed(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub fn set_option(app: AppHandle, state: State<'_, AppState>, id: String, index: usize) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    m.set_active_option(index).map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_option(app: AppHandle, state: State<'_, AppState>, id: String, index: usize) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    m.remove_option(index).map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+// ---------- GameBanana ----------
+
+#[derive(Serialize)]
+pub struct GbRow {
+    #[serde(flatten)]
+    summary: gb::ModSummary,
+    installed: Option<String>,
+    update: bool,
+}
+
+fn gb_rows(s: &Inner, list: Vec<gb::ModSummary>) -> Vec<GbRow> {
+    list.into_iter()
+        .map(|summary| {
+            let installed = s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == summary.id));
+            GbRow {
+                update: installed.is_some_and(|m| s.gb_updates.contains_key(&m.id)),
+                installed: installed.map(|m| m.id.clone()),
+                summary,
+            }
+        })
+        .collect()
+}
+
+/// Record which installed mods have a newer GameBanana page than when installed.
+fn note_updates(s: &mut Inner, list: &[gb::ModSummary]) -> usize {
+    s.gb_updates.clear();
+    for m in &s.library {
+        let Some(link) = &m.meta.gamebanana else { continue };
+        if let Some(remote) = list.iter().find(|r| r.id == link.mod_id)
+            && remote.modified > link.modified {
+                s.gb_updates.insert(m.id.clone(), remote.modified);
+            }
+    }
+    s.gb_updates.len()
+}
+
+#[tauri::command]
+pub async fn gb_list(app: AppHandle, sort: gb::Sort) -> CmdResult<Vec<GbRow>> {
+    let list = tauri::async_runtime::spawn_blocking(move || gb::list_all(sort)).await.map_err(err)?.map_err(|e| format!("{e:#}"))?;
+    let state = app.state::<AppState>();
+    let mut s = state.lock();
+    let before = s.gb_updates.len();
+    note_updates(&mut s, &list);
+    let rows = gb_rows(&s, list);
+    let after = s.gb_updates.len();
+    drop(s);
+    if before != after {
+        changed(&app);
+    }
+    Ok(rows)
+}
+
+/// Background update check at startup.
+pub fn start_update_check(app: AppHandle) {
+    std::thread::spawn(move || {
+        let has_links = app.state::<AppState>().lock().library.iter().any(|m| m.meta.gamebanana.is_some());
+        if !has_links {
+            return;
+        }
+        if let Ok(list) = gb::list_all(gb::Sort::LatestUpdated) {
+            let n = note_updates(&mut app.state::<AppState>().lock(), &list);
+            if n > 0 {
+                log(&app, Level::Info, format!("GameBanana: {n} update(s) available"));
+                changed(&app);
+            }
+        }
+    });
+}
+
+#[derive(Serialize)]
+pub struct GbPage {
+    #[serde(flatten)]
+    page: gb::ModPage,
+    installed: Option<ExistingMod>,
+    update: bool,
+}
+
+#[tauri::command]
+pub async fn gb_page(app: AppHandle, id: u64) -> CmdResult<GbPage> {
+    let page = tauri::async_runtime::spawn_blocking(move || gb::mod_page(id)).await.map_err(err)?.map_err(|e| format!("{e:#}"))?;
+    let state = app.state::<AppState>();
+    let s = state.lock();
+    let m = s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == id));
+    Ok(GbPage {
+        update: m.is_some_and(|m| s.gb_updates.contains_key(&m.id)),
+        installed: m.map(|m| ExistingMod {
+            id: m.id.clone(),
+            name: m.meta.name.clone(),
+            options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
+            same_file: None,
+            gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
+        }),
+        page,
+    })
+}
+
+#[derive(Clone, Serialize)]
+struct DownloadProgress {
+    file: String,
+    received: u64,
+    total: u64,
+}
+
+/// Turn GameBanana's HTML description into plain text for the mod's info.
+fn html_to_text(html: &str) -> String {
+    let with_breaks = html.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n").replace("</p>", "\n").replace("</li>", "\n");
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in with_breaks.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
+    out.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().chars().take(4000).collect()
+}
+
+#[tauri::command]
+pub async fn gb_install(app: AppHandle, mod_id: u64, file_id: u64) -> CmdResult<InstallPreview> {
+    let app2 = app.clone();
+    let (prepared, ctx) = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<(PreparedInstall, GbContext)> {
+        let page = gb::mod_page(mod_id)?;
+        let file = page.files.iter().find(|f| f.id == file_id).ok_or_else(|| anyhow::anyhow!("that file is no longer on the mod page"))?;
+        let dir = config::cache_dir().join("downloads").join(file.id.to_string());
+        std::fs::create_dir_all(&dir)?;
+        let safe_name: String = file.name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+        let dest = dir.join(safe_name);
+        if !dest.is_file() {
+            let mut last = 0u64;
+            gb::download(file, &dest, &mut |received, total| {
+                if received - last > 256 * 1024 || received == total {
+                    last = received;
+                    let _ = app2.emit("download-progress", DownloadProgress { file: file.name.clone(), received, total });
+                }
+            })?;
+        }
+        let mut prepared = mods::prepare_install(&dest)?;
+        prepared.meta.name = page.summary.name.clone();
+        prepared.meta.author = page.summary.author.clone();
+        prepared.meta.version = page.summary.version.clone();
+        prepared.meta.url = page.summary.url.clone();
+        prepared.meta.source = format!("GameBanana · {}", file.name);
+        let text = html_to_text(&page.html);
+        if !text.is_empty() {
+            prepared.meta.description = text;
+        }
+        if let Some(img) = page.images.first() {
+            let img_path = dir.join("preview.jpg");
+            if img_path.is_file() || gb::download_image(&img.large, &img_path).is_ok() {
+                prepared.preview = Some(img_path);
+            }
+        }
+        Ok((prepared, GbContext { mod_id, file_id, modified: page.summary.modified }))
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e| format!("{e:#}"))?;
+    let _ = app.emit("download-progress", ());
+    Ok(register_pending(&app, prepared, Some(ctx)))
 }
 
 // ---------- conflicts ----------
@@ -780,6 +1029,8 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                         let mut s = state.lock();
                         s.merging = false;
                         if result.is_ok() {
+                            let options = s.library.iter().map(|m| (m.id.clone(), m.meta.active_option)).collect();
+                            s.profiles.applied_options.insert(profile.clone(), options);
                             s.profiles.applied.insert(profile.clone(), order.clone());
                             let _ = s.profiles.save();
                         }

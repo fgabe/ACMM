@@ -29,6 +29,10 @@ export type ModRow = {
   unknown: number;
   wins: number;
   loses: number;
+  options: string[];
+  active_option: number;
+  gb_id: number | null;
+  update: boolean;
 };
 
 export type Snapshot = {
@@ -57,7 +61,38 @@ export type ModMeta = {
 };
 
 export type ModDetails = { files: string[]; patches: Record<string, number>; unknown: string[]; dir: string };
-export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null };
+export type ExistingMod = { id: string; name: string; options: string[]; same_file: number | null; gb_files: (number | null)[] };
+export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null };
+export type InstallTarget = { kind: 'new' } | { kind: 'add_option'; id: string } | { kind: 'replace'; id: string; option: number };
+
+export type GbSort = 'MostDownloaded' | 'Newest' | 'LatestUpdated' | 'MostLiked' | 'MostViewed';
+export type GbRow = {
+  id: number;
+  name: string;
+  author: string;
+  version: string;
+  url: string;
+  added: number;
+  modified: number;
+  likes: number;
+  views: number;
+  obsolete: boolean;
+  thumb: string | null;
+  installed: string | null;
+  update: boolean;
+};
+export type GbFile = { id: number; name: string; size: number; added: number; downloads: number; url: string; md5: string; description: string };
+export type GbPage = {
+  summary: Omit<GbRow, 'installed' | 'update'>;
+  downloads: number;
+  category: string;
+  html: string;
+  images: { thumb: string; medium: string; large: string }[];
+  files: GbFile[];
+  installed: ExistingMod | null;
+  update: boolean;
+};
+export type DownloadProgress = { file: string; received: number; total: number } | null;
 export type LogLine = { level: 'info' | 'warn' | 'error' | 'success'; text: string };
 export type Conflict = { kind: 'asset' | 'rdb' | 'file'; key: string; winner: string; losers: string[] };
 export type Emulator = { name: string; path: string; subfolder: boolean; exists: boolean };
@@ -85,7 +120,13 @@ export const api = {
   profileRename: (old: string, next: string) => invoke<void>('profile_rename', { old, new: next }),
   profileDelete: (name: string) => invoke<void>('profile_delete', { name }),
   prepareInstall: (path: string) => invoke<InstallPreview>('prepare_install', { path }),
-  commitInstall: (token: number, choice: number, meta: ModMeta) => invoke<string>('commit_install', { token, choice, meta }),
+  commitInstall: (token: number, choices: number[], meta: ModMeta, target: InstallTarget) =>
+    invoke<string>('commit_install', { token, choices, meta, target }),
+  setOption: (id: string, index: number) => invoke<void>('set_option', { id, index }),
+  removeOption: (id: string, index: number) => invoke<void>('remove_option', { id, index }),
+  gbList: (sort: GbSort) => invoke<GbRow[]>('gb_list', { sort }),
+  gbPage: (id: number) => invoke<GbPage>('gb_page', { id }),
+  gbInstall: (modId: number, fileId: number) => invoke<InstallPreview>('gb_install', { modId, fileId }),
   cancelInstall: (token: number) => invoke<void>('cancel_install', { token }),
   importFolder: (dir: string) => invoke<number>('import_folder', { dir }),
   removeMod: (id: string) => invoke<void>('remove_mod', { id }),
@@ -101,6 +142,14 @@ export const api = {
   clearOutput: () => invoke<number>('clear_output'),
   openPath: (path: string) => invoke<void>('open_path', { path }),
 };
+
+export function shortDate(ts: number): string {
+  return ts ? new Date(ts * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+}
+
+export function compact(n: number): string {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+}
 
 export function humanSize(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;

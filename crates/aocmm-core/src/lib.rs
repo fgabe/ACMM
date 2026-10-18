@@ -1,4 +1,5 @@
 pub mod config;
+pub mod gamebanana;
 pub mod index;
 pub mod ktid;
 pub mod merger;
