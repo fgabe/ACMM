@@ -15,7 +15,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - Mod options: downloads with several variants (720p / 1080p / 1440p…) install as one mod whose active
   option you can switch, and GameBanana updates replace the matching option in place
 - Imports mods already sitting in your emulator's mod folder
-- Performance panel: 60 FPS, any docked resolution (incl. 21:9) and graphics quality presets, built on
+- Performance panel: 60 FPS (with optional dynamic frame pacing), any docked resolution (incl. 21:9),
+  separate graphics toggles (FXAA, textures, depth of field, bloom, motion blur, draw distance) and known-issue notes, built on
   Fl4sh_#9174's patches (downloaded from GameBanana when needed, never bundled)
 - Executable patches (`exefs/*.pchtxt`) from several mods are combined per executable instead of
   overwriting each other; clashing writes are reported

@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use super::config::{cache_dir, read_json, write_json};
-use super::exefs::{Pchtxt, Write};
+use super::exefs::{Pchtxt, Write, NSO_HEADER};
 use super::gamebanana as gb;
 
 /// GameBanana pages the panel draws on.
@@ -17,14 +17,12 @@ pub const GFX_MOD: u64 = 505375;
 pub const WIDE_MOD: u64 = 505373;
 pub const SOURCE_MODS: [u64; 3] = [FPS_MOD, GFX_MOD, WIDE_MOD];
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+/// The single quality choice of earlier versions; read only to migrate old settings.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
-    #[default]
     Default,
-    /// FXAA off and a sharper LOD/mipmap bias.
     Sharper,
-    /// Longer draw distance, better LOD and shadows, FXAA off.
     Improved,
 }
 
@@ -35,18 +33,72 @@ pub struct PerfSettings {
     pub preset: String,
     /// 60 FPS gameplay (cutscenes stay at 30).
     pub fps60: bool,
+    /// Fl4sh's companion patch to the SDK's frame pacing, shipped with the 60 FPS one.
+    pub dynamic_fps: bool,
     /// Docked rendering resolution; `None` keeps the game's own.
     pub resolution: Option<(u32, u32)>,
     /// HUD aspect fix for 21:9 resolutions.
     pub wide_hud: bool,
-    pub quality: Quality,
+    pub fxaa_off: bool,
+    /// Sharper distant textures (LOD / mipmap bias).
+    pub sharper_textures: bool,
+    pub no_depth_of_field: bool,
+    pub no_bloom: bool,
+    pub no_motion_blur: bool,
+    /// Longer draw distance, better LOD and dynamic shadows. Costs GPU and memory.
+    pub far_draw: bool,
+    #[serde(skip_serializing)]
+    pub quality: Option<Quality>,
 }
 
 impl Default for PerfSettings {
     fn default() -> Self {
-        Self { enabled: false, preset: "balanced".into(), fps60: true, resolution: Some((1920, 1080)), wide_hud: false, quality: Quality::Sharper }
+        Self {
+            enabled: false,
+            preset: "balanced".into(),
+            fps60: true,
+            dynamic_fps: true,
+            resolution: Some((1920, 1080)),
+            wide_hud: false,
+            fxaa_off: true,
+            sharper_textures: true,
+            no_depth_of_field: false,
+            no_bloom: false,
+            no_motion_blur: false,
+            far_draw: false,
+            quality: None,
+        }
     }
 }
+
+impl PerfSettings {
+    /// Turn an old single quality choice into the matching individual toggles.
+    pub fn migrate(&mut self) {
+        let Some(q) = self.quality.take() else { return };
+        let (fxaa, sharp, effects, far) = match q {
+            Quality::Default => (false, false, false, false),
+            // Fl4sh's "Disable FXAA" file also switched off DoF, bloom and motion blur.
+            Quality::Sharper => (true, true, true, false),
+            Quality::Improved => (true, true, false, true),
+        };
+        self.fxaa_off = fxaa;
+        self.sharper_textures = sharp;
+        self.no_depth_of_field = effects;
+        self.no_bloom = effects;
+        self.no_motion_blur = effects;
+        self.far_draw = far;
+    }
+}
+
+// Lines of Fl4sh's graphics files, by what they do (offsets as written in his .pchtxt).
+// The last three overwrite the names of post effects in .rodata so the game can't find them.
+const FXAA_LINES: [u32; 2] = [0x0160_362C, 0x012B_CF08];
+const LOD_LINES: [u32; 1] = [0x0000_8FA4];
+const DOF_LINE: u32 = 0x01EE_CEDD;
+const BLOOM_LINE: u32 = 0x01EE_CEEA;
+const MOTION_BLUR_LINE: u32 = 0x01EB_4D13;
+/// Build id prefix of the SDK module that the "dynamic FPS" patch targets.
+const SDK_BUILD: &str = "95832210";
 
 /// One downloadable piece the settings can need.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,14 +273,60 @@ pub fn generate(s: &PerfSettings, log: &mut dyn FnMut(String)) -> Result<Generat
         }
         push("21:9 HUD fix", hud);
     }
-    match s.quality {
-        Quality::Default => {}
-        Quality::Sharper => push("Sharper image (FXAA off, LOD bias)", load_source(Source::Sharper, log)?),
-        Quality::Improved => push("Improved quality (draw distance, LOD, shadows, FXAA off)", load_source(Source::Improved, log)?),
+    // Graphics: pick individual lines out of Fl4sh's two graphics files.
+    let wanted: Vec<(&str, Vec<u32>)> = [
+        (s.fxaa_off, "FXAA off", FXAA_LINES.to_vec()),
+        (s.sharper_textures, "Sharper textures (LOD bias)", LOD_LINES.to_vec()),
+        (s.no_depth_of_field, "Depth of field off", vec![DOF_LINE]),
+        (s.no_bloom, "Bloom off", vec![BLOOM_LINE]),
+        (s.no_motion_blur, "Motion blur off", vec![MOTION_BLUR_LINE]),
+    ]
+    .into_iter()
+    .filter(|(on, _, _)| *on)
+    .map(|(_, label, lines)| (label, lines))
+    .collect();
+    if !wanted.is_empty() {
+        let sharper = load_source(Source::Sharper, log)?;
+        for (label, lines) in wanted {
+            push(label, vec![pick_lines(&sharper, &lines, label)?]);
+        }
+    }
+    if s.far_draw {
+        // Everything in "Improved quality" except the lines the toggles above cover.
+        let shared: Vec<u32> = FXAA_LINES.iter().chain(&LOD_LINES).copied().collect();
+        let mut improved = load_source(Source::Improved, log)?;
+        for p in &mut improved {
+            for writes in p.by_build.values_mut() {
+                writes.retain(|w| !shared.contains(&w.offset.saturating_sub(NSO_HEADER)));
+            }
+        }
+        push("Longer draw distance and better shadows", improved);
     }
     if s.fps60 {
-        push("60 FPS gameplay, 30 FPS cutscenes", load_source(Source::Fps, log)?);
+        let mut fps = load_source(Source::Fps, log)?;
+        if !s.dynamic_fps {
+            for p in &mut fps {
+                p.by_build.retain(|build, _| !build.starts_with(SDK_BUILD));
+            }
+        }
+        push(if s.dynamic_fps { "60 FPS gameplay, 30 FPS cutscenes, dynamic frame pacing" } else { "60 FPS gameplay, 30 FPS cutscenes" }, fps);
     }
+    Ok(out)
+}
+
+/// The given lines (pchtxt offsets) out of a source's patches; errors if the file changed.
+fn pick_lines(files: &[Pchtxt], lines: &[u32], label: &str) -> Result<Pchtxt> {
+    let mut out = Pchtxt::default();
+    for p in files {
+        for (build, writes) in &p.by_build {
+            let picked: Vec<Write> = writes.iter().filter(|w| lines.contains(&w.offset.saturating_sub(NSO_HEADER))).cloned().collect();
+            if !picked.is_empty() {
+                out.by_build.entry(build.clone()).or_default().extend(picked);
+            }
+        }
+    }
+    let found: usize = out.by_build.values().map(Vec::len).sum();
+    ensure!(found == lines.len(), "\"{label}\": Fl4sh's graphics patch changed on GameBanana; the app needs an update");
     Ok(out)
 }
 
@@ -249,16 +347,38 @@ mod tests {
         assert!(resolution_writes(tmpl, 100, 100).is_err());
     }
 
+    #[test]
+    fn migrates_old_quality_choice() {
+        let mut s: PerfSettings = serde_json::from_str(r#"{"enabled":true,"quality":"sharper"}"#).unwrap();
+        s.migrate();
+        assert!(s.fxaa_off && s.sharper_textures && s.no_depth_of_field && s.no_bloom && s.no_motion_blur && !s.far_draw);
+        assert!(s.quality.is_none());
+        assert!(!serde_json::to_string(&s).unwrap().contains("quality"));
+    }
+
     /// Downloads from GameBanana: `cargo test -p acmm-core -- --ignored`.
     #[test]
     #[ignore]
     fn live_generate_everything() {
-        let s = PerfSettings { enabled: true, preset: String::new(), fps60: true, resolution: Some((2560, 1440)), wide_hud: true, quality: Quality::Improved };
+        let s = PerfSettings {
+            enabled: true,
+            resolution: Some((2560, 1440)),
+            wide_hud: true,
+            no_depth_of_field: true,
+            no_bloom: true,
+            no_motion_blur: true,
+            far_draw: true,
+            ..Default::default()
+        };
         let g = generate(&s, &mut |m| eprintln!("{m}")).unwrap();
         let labels: Vec<&str> = g.iter().map(|(_, l, _)| l.as_str()).collect();
         assert!(labels.iter().any(|l| l.starts_with("Resolution 2560")), "{labels:?}");
         assert!(labels.iter().any(|l| l.starts_with("60 FPS")));
-        assert!(labels.iter().any(|l| l.starts_with("Improved")));
+        for l in ["FXAA off", "Sharper textures", "Depth of field off", "Bloom off", "Motion blur off", "Longer draw distance"] {
+            assert!(labels.iter().any(|x| x.starts_with(l)), "{l} missing from {labels:?}");
+        }
+        // The SDK patch is part of 60 FPS when dynamic pacing is on.
+        assert!(g.iter().any(|(b, _, _)| b.starts_with(SDK_BUILD)));
         assert!(labels.iter().any(|l| l.starts_with("21:9")));
     }
 }

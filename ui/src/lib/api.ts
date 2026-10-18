@@ -22,9 +22,15 @@ export type PerfSettings = {
   enabled: boolean;
   preset: string;
   fps60: boolean;
+  dynamic_fps: boolean;
   resolution: [number, number] | null;
   wide_hud: boolean;
-  quality: 'default' | 'sharper' | 'improved';
+  fxaa_off: boolean;
+  sharper_textures: boolean;
+  no_depth_of_field: boolean;
+  no_bloom: boolean;
+  no_motion_blur: boolean;
+  far_draw: boolean;
 };
 
 /** GameBanana pages the Performance panel is built from (acmm-core perf::SOURCE_MODS). */

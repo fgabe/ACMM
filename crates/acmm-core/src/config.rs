@@ -87,7 +87,12 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        read_json(&Self::path()).unwrap_or_default()
+        let mut s: Self = read_json(&Self::path()).unwrap_or_default();
+        s.perf.migrate();
+        if let Some(p) = &mut s.applied_perf {
+            p.migrate();
+        }
+        s
     }
 
     pub fn save(&self) -> Result<()> {

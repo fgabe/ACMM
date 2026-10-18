@@ -6,9 +6,24 @@
 
   type Preset = { id: string; label: string; note: string; values?: Omit<PerfSettings, 'enabled' | 'preset'> };
   const PRESETS: Preset[] = [
-    { id: 'handheld', label: 'Handheld / Steam Deck', note: '30 FPS, 720p, sharper image', values: { fps60: false, resolution: [1280, 720], wide_hud: false, quality: 'sharper' } },
-    { id: 'balanced', label: 'Balanced', note: '60 FPS, 1080p, sharper image', values: { fps60: true, resolution: [1920, 1080], wide_hud: false, quality: 'sharper' } },
-    { id: 'high', label: 'High-end PC', note: '60 FPS, 1440p, improved quality', values: { fps60: true, resolution: [2560, 1440], wide_hud: false, quality: 'improved' } },
+    {
+      id: 'handheld',
+      label: 'Handheld / Steam Deck',
+      note: '30 FPS, 720p, lighter effects',
+      values: { fps60: false, dynamic_fps: true, resolution: [1280, 720], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: true, no_bloom: false, no_motion_blur: true, far_draw: false },
+    },
+    {
+      id: 'balanced',
+      label: 'Balanced',
+      note: '60 FPS, 1080p, sharper image',
+      values: { fps60: true, dynamic_fps: true, resolution: [1920, 1080], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: false, no_bloom: false, no_motion_blur: false, far_draw: false },
+    },
+    {
+      id: 'high',
+      label: 'High-end PC',
+      note: '60 FPS, 1440p, longer draw distance',
+      values: { fps60: true, dynamic_fps: true, resolution: [2560, 1440], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: false, no_bloom: false, no_motion_blur: false, far_draw: true },
+    },
     { id: 'custom', label: 'Custom', note: 'Your own settings' },
   ];
   const RESOLUTIONS: [string, [number, number] | null][] = [
@@ -67,10 +82,35 @@
   const lines = $derived.by(() => {
     if (!perf) return [];
     const out: string[] = [];
-    out.push(`fps        ${perf.fps60 ? '60 (cutscenes 30)' : 'game default (30)'}`);
+    out.push(`fps        ${perf.fps60 ? `60 (cutscenes 30)${perf.dynamic_fps ? ', dynamic' : ''}` : 'game default (30)'}`);
     out.push(`docked     ${perf.resolution ? `${perf.resolution[0]}×${perf.resolution[1]}` : 'game default'}`);
     if (perf.wide_hud) out.push('hud        21:9 fix');
-    out.push(`graphics   ${{ default: 'game default', sharper: 'FXAA off, LOD bias', improved: 'improved quality' }[perf.quality]}`);
+    const g = GRAPHICS.filter((x) => perf[x.key]).map((x) => x.short);
+    out.push(`graphics   ${g.length ? g.join(', ') : 'game default'}`);
+    return out;
+  });
+
+  type Toggle = 'fxaa_off' | 'sharper_textures' | 'no_depth_of_field' | 'no_bloom' | 'no_motion_blur' | 'far_draw';
+  const GRAPHICS: { key: Toggle; label: string; short: string; note: string }[] = [
+    { key: 'fxaa_off', label: 'Turn off FXAA', short: 'no FXAA', note: 'Sharper edges, slightly cheaper. Some jaggies come back.' },
+    { key: 'sharper_textures', label: 'Sharper textures', short: 'sharp textures', note: 'Better LOD / mipmap bias for distant textures.' },
+    { key: 'no_depth_of_field', label: 'Turn off depth of field', short: 'no DoF', note: 'No background blur. Saves GPU.' },
+    { key: 'no_bloom', label: 'Turn off bloom', short: 'no bloom', note: 'No glow around bright lights.' },
+    { key: 'no_motion_blur', label: 'Turn off motion blur', short: 'no motion blur', note: 'Clearer image in fast movement.' },
+    { key: 'far_draw', label: 'Longer draw distance and better shadows', short: 'far draw', note: 'More detail far away. Costs GPU and memory.' },
+  ];
+
+  /** Known problems that apply to the current settings (from players' reports on GameBanana). */
+  const known = $derived.by(() => {
+    if (!perf?.enabled) return [];
+    const out: string[] = [];
+    const pixels = perf.resolution ? perf.resolution[0] * perf.resolution[1] : 0;
+    if (perf.fps60)
+      out.push("If your PC can't hold 60 FPS, the game runs in slow motion rather than dropping frames. Use 30 if that happens.");
+    if (perf.fps60) out.push('Flurry Rush can freeze for a second after the second hit with the 60 FPS patch.');
+    if (pixels > 1920 * 1080 || perf.far_draw)
+      out.push('The blood moon cutscene in "All Hyrule, United" can crash at high resolution or with longer draw distance. Set your emulator\'s memory layout to 8 GB, or lower these for that mission.');
+    if (perf.far_draw) out.push('Eden can draw lines along the bottom and right edges with longer draw distance. Turn it off if you see them.');
     return out;
   });
 </script>
@@ -122,6 +162,12 @@
           <button role="radio" aria-checked={!perf.fps60} class:on={!perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: false })}>30 (default)</button>
           <button role="radio" aria-checked={perf.fps60} class:on={perf.fps60} disabled={!perf.enabled} onclick={() => update({ fps60: true })}>60 · cutscenes 30</button>
         </div>
+        {#if perf.fps60}
+          <label class="check-row">
+            <input type="checkbox" checked={perf.dynamic_fps} disabled={!perf.enabled} onchange={(e) => update({ dynamic_fps: e.currentTarget.checked })} />
+            Dynamic frame pacing <span class="muted small">(Fl4sh's companion patch to the system's frame pacing, recommended)</span>
+          </label>
+        {/if}
       </div>
 
       <div class="group">
@@ -147,13 +193,13 @@
       </div>
 
       <div class="group">
-        <div class="g-head"><h2>Graphics</h2></div>
-        <div class="choices" role="radiogroup" aria-label="Graphics quality">
-          {#each [['default', 'Game default', ''], ['sharper', 'Sharper image', 'FXAA off and a better LOD/mipmap bias. Slightly cheaper.'], ['improved', 'Improved quality', 'Longer draw distance, better LOD and shadows, FXAA off. Costs GPU.']] as [id, label, note] (id)}
-            <button role="radio" aria-checked={perf.quality === id} class="choice" class:on={perf.quality === id} disabled={!perf.enabled} onclick={() => update({ quality: id as PerfSettings['quality'] })}>
-              <span class="radio" aria-hidden="true"><span></span></span>
-              <span class="c-text"><span class="c-label">{label}</span>{#if note}<span class="muted small">{note}</span>{/if}</span>
-            </button>
+        <div class="g-head"><h2>Graphics</h2><span class="muted small">each one on its own</span></div>
+        <div class="choices">
+          {#each GRAPHICS as g (g.key)}
+            <label class="choice" class:on={perf[g.key]}>
+              <input type="checkbox" checked={perf[g.key]} disabled={!perf.enabled} onchange={(e) => update({ [g.key]: e.currentTarget.checked })} />
+              <span class="c-text"><span class="c-label">{g.label}</span><span class="muted small">{g.note}</span></span>
+            </label>
           {/each}
         </div>
       </div>
@@ -164,6 +210,14 @@
       <pre class="code mono">{perf.enabled ? lines.join('\n') : 'nothing (panel off)'}</pre>
       <p class="soft small">One combined patch file in the merged mod's <span class="mono">exefs</span> folder, merged with any other executable patches from your mods. Yuzu forks and Ryujinx read it directly.</p>
       <div class="notice"><strong>Emulator tip:</strong> keep the emulator's resolution scale at 1× when this sets the resolution, otherwise both multiply.</div>
+      {#if known.length}
+        <div class="known">
+          <div class="eyebrow">Known issues with these settings</div>
+          <ul>
+            {#each known as k, i (i)}<li>{k}</li>{/each}
+          </ul>
+        </div>
+      {/if}
       {#if perf.enabled && replacedMods.length}
         <div class="notice warn">
           {replacedMods.map((m) => m.name).join(', ')} {replacedMods.length === 1 ? 'is' : 'are'} also installed. {replacedMods.length === 1 ? 'Its' : 'Their'} patches are left out of the merge while this panel is on, so nothing stacks.
@@ -400,27 +454,21 @@
   .choice.on {
     background: var(--accent-soft);
   }
-  .choice:disabled {
-    cursor: default;
-  }
-  .radio {
+  .choice input {
+    accent-color: var(--accent);
     width: 16px;
     height: 16px;
-    border-radius: 50%;
-    border: 2px solid var(--muted);
-    display: flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
   }
-  .choice.on .radio {
-    border-color: var(--accent);
+  .known ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--warn);
   }
-  .choice.on .radio span {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
+  .known li + li {
+    margin-top: 4px;
   }
   .c-text {
     display: flex;
