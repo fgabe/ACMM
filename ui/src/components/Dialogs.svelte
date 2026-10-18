@@ -18,7 +18,7 @@
     const ex = install.existing;
     targetId = ex?.id ?? store.mods[0]?.id ?? '';
     replaceIdx = ex?.same_file ?? 0;
-    kind = ex ? (ex.same_file !== null ? 'replace' : 'add_option') : 'new';
+    kind = ex && !install.parts ? (ex.same_file !== null ? 'replace' : 'add_option') : 'new';
   });
 
   const targetMod = $derived(store.mods.find((m) => m.id === targetId));

@@ -463,6 +463,23 @@ pub struct ExistingMod {
     gb_files: Vec<Option<u64>>,
 }
 
+impl ExistingMod {
+    fn of(m: &InstalledMod, file: Option<u64>) -> Self {
+        ExistingMod {
+            id: m.id.clone(),
+            name: m.meta.name.clone(),
+            options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
+            same_file: file.and_then(|f| m.meta.options.iter().position(|o| o.gb_file == Some(f))),
+            gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
+        }
+    }
+}
+
+/// Installed mods that came from a GameBanana page (several when its files are parts).
+fn page_mods(library: &[InstalledMod], gb_id: u64) -> impl Iterator<Item = &InstalledMod> {
+    library.iter().filter(move |m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == gb_id))
+}
+
 #[derive(Serialize)]
 pub struct InstallPreview {
     token: u64,
@@ -472,6 +489,9 @@ pub struct InstallPreview {
     preview: Option<String>,
     /// Installed mod from the same GameBanana page, offered as a target.
     existing: Option<ExistingMod>,
+    /// The download changes nothing that the page's installed mods change: it's a separate
+    /// part to install as its own mod, not another variant.
+    parts: bool,
 }
 
 fn image_data_url(path: &std::path::Path) -> Option<String> {
@@ -493,22 +513,34 @@ fn register_pending(app: &AppHandle, prepared: PreparedInstall, gb: Option<GbCon
     let mut s = state.lock();
     s.next_token += 1;
     let token = s.next_token;
-    let existing = gb.as_ref().and_then(|g| {
-        s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == g.mod_id)).map(|m| ExistingMod {
-            id: m.id.clone(),
-            name: m.meta.name.clone(),
-            options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
-            same_file: m.meta.options.iter().position(|o| o.gb_file == Some(g.file_id)),
-            gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
-        })
-    });
+    // Another file from a page already in the library: the same file means an update,
+    // overlapping content a variant, and content with nothing in common a separate part.
+    let mut existing = None;
+    let mut parts = false;
+    let mut meta = prepared.meta.clone();
+    if let Some(g) = &gb {
+        let keys: std::collections::BTreeSet<String> = prepared.candidates.iter().flat_map(mods::candidate_keys).collect();
+        let same = page_mods(&s.library, g.mod_id).find(|m| m.meta.options.iter().any(|o| o.gb_file == Some(g.file_id)));
+        let overlapping = || page_mods(&s.library, g.mod_id).find(|m| m.option_keys().iter().any(|k| !mods::are_parts(k, &keys)));
+        match same.or_else(overlapping) {
+            Some(m) => existing = Some(ExistingMod::of(m, Some(g.file_id))),
+            None => {
+                existing = page_mods(&s.library, g.mod_id).next().map(|m| ExistingMod::of(m, None));
+                parts = existing.is_some();
+            }
+        }
+        if parts && prepared.candidates.len() == 1 {
+            meta.name = format!("{} ({})", meta.name, mods::candidate_label(&prepared, &prepared.candidates[0]));
+        }
+    }
     let preview = InstallPreview {
         token,
         source: prepared.source.display().to_string(),
         options: prepared.candidates.iter().map(|c| c.label.clone()).collect(),
-        meta: prepared.meta.clone(),
+        meta,
         preview: prepared.preview.as_deref().and_then(image_data_url),
         existing,
+        parts,
     };
     s.prepared.insert(token, Pending { prepared, gb });
     preview
@@ -690,9 +722,9 @@ pub struct GbRow {
 fn gb_rows(s: &Inner, list: Vec<gb::ModSummary>) -> Vec<GbRow> {
     list.into_iter()
         .map(|summary| {
-            let installed = s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == summary.id));
+            let installed = page_mods(&s.library, summary.id).next();
             GbRow {
-                update: installed.is_some_and(|m| s.gb_updates.contains_key(&m.id)),
+                update: page_mods(&s.library, summary.id).any(|m| s.gb_updates.contains_key(&m.id)),
                 installed: installed.map(|m| m.id.clone()),
                 summary,
             }
@@ -753,7 +785,8 @@ pub fn start_update_check(app: AppHandle) {
 pub struct GbPage {
     #[serde(flatten)]
     page: gb::ModPage,
-    installed: Option<ExistingMod>,
+    /// The page's mods in the library: one, or several when its files are separate parts.
+    installed: Vec<ExistingMod>,
     update: bool,
 }
 
@@ -762,16 +795,9 @@ pub async fn gb_page(app: AppHandle, id: u64) -> CmdResult<GbPage> {
     let page = tauri::async_runtime::spawn_blocking(move || gb::mod_page(id)).await.map_err(err)?.map_err(|e| format!("{e:#}"))?;
     let state = app.state::<AppState>();
     let s = state.lock();
-    let m = s.library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == id));
     Ok(GbPage {
-        update: m.is_some_and(|m| s.gb_updates.contains_key(&m.id)),
-        installed: m.map(|m| ExistingMod {
-            id: m.id.clone(),
-            name: m.meta.name.clone(),
-            options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
-            same_file: None,
-            gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
-        }),
+        update: page_mods(&s.library, id).any(|m| s.gb_updates.contains_key(&m.id)),
+        installed: page_mods(&s.library, id).map(|m| ExistingMod::of(m, None)).collect(),
         page,
     })
 }
@@ -995,6 +1021,22 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
         perf_on: s.settings.perf.enabled,
         perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60,
     })
+}
+
+/// Make each option of a mod its own mod, placed right after it and on or off like it.
+#[tauri::command]
+pub fn split_options(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<usize> {
+    let mut s = state.lock();
+    let mut m = s.mod_by_id(&id).cloned().ok_or("mod not found")?;
+    let ids = m.split_options().map_err(|e| format!("{e:#}"))?;
+    s.reload_library();
+    s.profiles.place_after(&id, &ids);
+    s.save()?;
+    let line = s.push_log(Level::Success, format!("Split {} into {} mods", m.meta.name, ids.len() + 1));
+    drop(s);
+    let _ = app.emit("log", line);
+    changed(&app);
+    Ok(ids.len() + 1)
 }
 
 /// Import emulator mod folders into ACMM (unless already imported) and move them out of

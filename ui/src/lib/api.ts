@@ -89,7 +89,7 @@ export type ModMeta = {
 
 export type ModDetails = { files: string[]; patches: Record<string, number>; unknown: string[]; dir: string };
 export type ExistingMod = { id: string; name: string; options: string[]; same_file: number | null; gb_files: (number | null)[] };
-export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null };
+export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null; parts: boolean };
 export type InstallTarget = { kind: 'new' } | { kind: 'add_option'; id: string } | { kind: 'replace'; id: string; option: number };
 
 export type GbSort = 'MostDownloaded' | 'Newest' | 'LatestUpdated' | 'MostLiked' | 'MostViewed';
@@ -116,7 +116,7 @@ export type GbPage = {
   html: string;
   images: { thumb: string; medium: string; large: string }[];
   files: GbFile[];
-  installed: ExistingMod | null;
+  installed: ExistingMod[];
   update: boolean;
 };
 export type Fix =
@@ -124,7 +124,8 @@ export type Fix =
   | { kind: 'uninstall' }
   | { kind: 'open_settings' }
   | { kind: 'game_banana'; gb_id: number }
-  | { kind: 'import_and_disable'; dir: string; folders: string[] };
+  | { kind: 'import_and_disable'; dir: string; folders: string[] }
+  | { kind: 'split_options' };
 export type Issue = { severity: 'info' | 'warning' | 'error'; mod_id: string | null; mod_name: string | null; title: string; detail: string; fixes: Fix[] };
 export type PlannedMod = { name: string; enabled: boolean; plan: { kind: 'installed'; id: string } | { kind: 'download'; mod_id: number; files: number[] } | { kind: 'missing' } };
 export type ImportPreview = { name: string; game_version: string | null; has_perf: boolean; mods: PlannedMod[] };
@@ -182,6 +183,7 @@ export const api = {
   importPreview: (source: string) => invoke<ImportPreview>('import_preview', { source }),
   importProfile: (source: string, name: string, applyPerf: boolean) => invoke<string>('import_profile', { source, name, applyPerf }),
   importAndDisable: (dir: string, folders: string[]) => invoke<string>('import_and_disable', { dir, folders }),
+  splitOptions: (id: string) => invoke<number>('split_options', { id }),
   updateSettings: (patch: SettingsPatch) => invoke<void>('update_settings', { patch }),
   setRomfs: (path: string) => invoke<string>('set_romfs', { path }),
   setPerf: (perf: PerfSettings) => invoke<void>('set_perf', { perf }),

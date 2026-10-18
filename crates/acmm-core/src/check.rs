@@ -41,6 +41,8 @@ pub enum Fix {
     GameBanana { gb_id: u64 },
     /// Import these emulator mod folders into ACMM, then move them out of the emulator's way.
     ImportAndDisable { dir: PathBuf, folders: Vec<String> },
+    /// Make each of the mod's options its own mod, so they can all be on.
+    SplitOptions,
 }
 
 impl Issue {
@@ -159,6 +161,21 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
                 .fix(Fix::DisableMod),
         );
         return;
+    }
+
+    if m.options_look_like_parts() {
+        out.push(
+            issue(
+                Severity::Warning,
+                Some(m),
+                "Options look like separate parts",
+                format!(
+                    "Its {} options change entirely different things, so they're probably meant to be used together, but as options only one can be on. Split them into separate mods to use them all.",
+                    m.meta.options.len()
+                ),
+            )
+            .fix(Fix::SplitOptions),
+        );
     }
 
     if let Some(idx) = input.index {

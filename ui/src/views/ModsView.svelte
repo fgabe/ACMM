@@ -123,6 +123,16 @@
     }
   }
 
+  async function splitOptions() {
+    if (!sel) return;
+    const { id, name, options } = sel;
+    const body = `Each of the ${options.length} options of "${name}" becomes its own mod, so they can all be on together. Use this when they're parts (like an outfit and a weapon) rather than versions of the same thing.`;
+    if (await store.confirm('Split into separate mods?', body, 'Split')) {
+      const n = await store.run(() => api.splitOptions(id));
+      if (n) store.toast('ok', `Split into ${n} mods`);
+    }
+  }
+
   async function addOptionFromFile() {
     const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
     if (picked) store.queueInstall(picked);
@@ -383,6 +393,9 @@
                 </div>
               {/each}
             </div>
+            {#if sel.options.length > 1}
+              <button class="btn" onclick={splitOptions}><Icon name="mods" size={15} />Split into separate mods</button>
+            {/if}
           {/if}
           {#if isGb}
             <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />Get variants on GameBanana</button>

@@ -34,6 +34,8 @@
         return 'Check for an update';
       case 'import_and_disable':
         return 'Import & disable';
+      case 'split_options':
+        return 'Split into separate mods';
     }
   }
 
@@ -66,6 +68,11 @@
         case 'import_and_disable': {
           const to = await store.run(() => api.importAndDisable(f.dir, f.folders));
           if (to) store.toast('ok', `Imported and moved ${f.folders.length} folder(s) to ${to}`);
+          break;
+        }
+        case 'split_options': {
+          const n = i.mod_id ? await store.run(() => api.splitOptions(i.mod_id!)) : null;
+          if (n) store.toast('ok', `Split "${i.mod_name}" into ${n} mods`);
           break;
         }
       }

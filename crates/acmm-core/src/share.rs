@@ -113,10 +113,13 @@ pub fn plan(p: &SharedProfile, library: &[InstalledMod]) -> Vec<PlannedMod> {
     p.mods
         .iter()
         .map(|sm| {
-            let by_gb = sm
-                .gamebanana
-                .as_ref()
-                .and_then(|g| library.iter().find(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == g.mod_id)));
+            // A page can be installed as several mods (separate parts): match the files too.
+            let by_gb = sm.gamebanana.as_ref().and_then(|g| {
+                let same_page = || library.iter().filter(|m| m.meta.gamebanana.as_ref().is_some_and(|l| l.mod_id == g.mod_id));
+                same_page()
+                    .find(|m| m.meta.options.iter().any(|o| o.gb_file.is_some_and(|f| g.files.contains(&f))))
+                    .or_else(|| same_page().find(|m| m.meta.options.iter().all(|o| o.gb_file.is_none())))
+            });
             let by_name = || library.iter().find(|m| m.meta.name.eq_ignore_ascii_case(&sm.name));
             let plan = match (by_gb.or_else(by_name), &sm.gamebanana) {
                 (Some(m), _) => Plan::Installed { id: m.id.clone() },

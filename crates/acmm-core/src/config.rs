@@ -175,6 +175,19 @@ impl Profiles {
         now.iter().zip(&then).filter(|(a, b)| a != b).count()
     }
 
+    /// Move `ids` right after `anchor` in every profile, on or off like it.
+    pub fn place_after(&mut self, anchor: &str, ids: &[String]) {
+        for list in self.profiles.values_mut() {
+            list.retain(|m| !ids.contains(&m.id));
+            if let Some(i) = list.iter().position(|m| m.id == anchor) {
+                let enabled = list[i].enabled;
+                for (k, id) in ids.iter().enumerate() {
+                    list.insert(i + 1 + k, ProfileMod { id: id.clone(), enabled });
+                }
+            }
+        }
+    }
+
     /// Make sure every installed mod appears exactly once in every profile and
     /// drop mods that were deleted. New mods go on top, disabled in other profiles.
     pub fn sync(&mut self, installed: &[String], current: &str) {

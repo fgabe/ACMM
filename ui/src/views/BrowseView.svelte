@@ -62,11 +62,12 @@
 
   /** What installing a file would do, given what's already in the library. */
   function fileAction(f: GbFile): { label: string; primary: boolean } {
-    const inst = page?.installed;
-    if (!inst) return { label: 'Install', primary: true };
-    if (inst.gb_files.includes(f.id)) return { label: 'Reinstall', primary: false };
+    const inst = page?.installed ?? [];
+    if (!inst.length) return { label: 'Install', primary: true };
+    if (inst.some((m) => m.gb_files.includes(f.id))) return { label: 'Reinstall', primary: false };
     if (page?.update) return { label: 'Get update', primary: true };
-    return { label: 'Add option', primary: false };
+    // Whether it's a variant or a separate part is worked out once it's downloaded.
+    return { label: 'Install', primary: false };
   }
 
   function onDescriptionClick(e: MouseEvent) {
@@ -188,8 +189,11 @@
           </div>
         {:else if page.update}
           <div class="notice warn">An update is available. Installing a file below replaces the matching option in your library.</div>
-        {:else if page.installed}
-          <div class="notice ok">In your library as <strong>{page.installed.name}</strong>{page.installed.options.length > 1 ? ` with ${page.installed.options.length} options` : ''}.</div>
+        {:else if page.installed.length === 1}
+          {@const m = page.installed[0]}
+          <div class="notice ok">In your library as <strong>{m.name}</strong>{m.options.length > 1 ? ` with ${m.options.length} options` : ''}.</div>
+        {:else if page.installed.length > 1}
+          <div class="notice ok">In your library as {page.installed.length} mods: {#each page.installed as m, i (m.id)}{i ? ', ' : ''}<strong>{m.name}</strong>{/each}.</div>
         {/if}
 
         {#if PERF_SOURCE_MODS.includes(page.summary.id)}
@@ -212,7 +216,7 @@
             {/each}
           </ul>
           {#if page.files.length > 1}
-            <p class="muted small">Files from one page install as options of a single mod, so you can switch between them in the Mods view.</p>
+            <p class="muted small">Files that change the same things (like 720p and 1080p) install as options of one mod you switch between. Files that change different things install as separate mods, so you can use them together.</p>
           {/if}
         {/if}
         {/if}

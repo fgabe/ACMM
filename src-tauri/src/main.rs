@@ -61,6 +61,7 @@ fn main() {
             commands::import_preview,
             commands::import_profile,
             commands::import_and_disable,
+            commands::split_options,
             commands::mod_asset_ids,
             commands::update_settings,
             commands::set_romfs,

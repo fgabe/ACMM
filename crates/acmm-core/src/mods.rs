@@ -9,7 +9,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -125,11 +125,95 @@ impl InstalledMod {
     }
 }
 
+impl InstalledMod {
+    /// [`content_keys`] of each option (or of the content, for a mod without options).
+    pub fn option_keys(&self) -> Vec<BTreeSet<String>> {
+        if self.meta.options.is_empty() {
+            return vec![content_keys(&self.contents)];
+        }
+        self.meta.options.iter().map(|o| content_keys(&scan_mod(&self.dir.join("options").join(&o.dir)))).collect()
+    }
+
+    /// Several options that change entirely different things: parts installed as variants
+    /// by mistake, so only one of them can ever be on.
+    pub fn options_look_like_parts(&self) -> bool {
+        let keys = self.option_keys();
+        keys.len() > 1 && keys.iter().enumerate().all(|(i, a)| keys[i + 1..].iter().all(|b| are_parts(a, b)))
+    }
+
+    /// Turn every option but the first into its own mod, named after the option. Returns
+    /// the new mods' ids; this mod keeps the first option.
+    pub fn split_options(&mut self) -> Result<Vec<String>> {
+        ensure!(self.meta.options.len() > 1, "this mod has only one option");
+        let base = self.meta.name.clone();
+        let rest = self.meta.options.split_off(1);
+        let mut ids = Vec::new();
+        for opt in rest {
+            let mut meta = self.meta.clone();
+            meta.name = format!("{base} ({})", opt.label);
+            meta.active_option = 0;
+            let id = format!("{}-{}", slug(&meta.name), unique_suffix());
+            let dest = mods_dir().join(&id);
+            std::fs::create_dir_all(dest.join("options"))?;
+            std::fs::rename(self.dir.join("options").join(&opt.dir), dest.join("options").join(&opt.dir))?;
+            if let Some(p) = self.preview_path() {
+                std::fs::copy(&p, dest.join(p.file_name().unwrap_or_default()))?;
+            }
+            meta.options = vec![opt];
+            write_json(&dest.join(META_FILE), &meta)?;
+            ids.push(id);
+        }
+        self.meta.name = format!("{base} ({})", self.meta.options[0].label);
+        self.meta.active_option = 0;
+        self.save_meta()?;
+        self.contents = scan_mod(&self.content_root());
+        Ok(ids)
+    }
+}
+
 fn content_root(dir: &Path, meta: &ModMeta) -> PathBuf {
     match meta.options.get(meta.active_option).or(meta.options.first()) {
         Some(opt) => dir.join("options").join(&opt.dir),
         None => dir.to_path_buf(),
     }
+}
+
+/// What a mod's content changes: asset KTIDs and file paths. Two downloads from one page
+/// that change some of the same things are variants of one mod; ones that share nothing
+/// are separate parts meant to be used together.
+pub fn content_keys(c: &ModContents) -> BTreeSet<String> {
+    c.data.keys().map(|k| format!("asset:{k}")).chain(c.files.keys().map(|f| f.to_lowercase())).collect()
+}
+
+/// [`content_keys`] of a candidate that hasn't been installed yet.
+pub fn candidate_keys(c: &Candidate) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    let mut walk = |root: &Path, prefix: &str, loose: bool| {
+        for e in WalkDir::new(root).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+            let Ok(rel) = e.path().strip_prefix(root) else { continue };
+            let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+            let is_asset = loose || (prefix == "romfs" && parts.len() == 3 && parts[0] == "asset" && (parts[1] == "data" || parts[1] == "patch"));
+            match is_asset.then(|| Ktid::from_file_name(e.path())).flatten() {
+                Some(k) => keys.insert(format!("asset:{k}")),
+                None if parts.len() == 2 && parts[0] == "asset" && parts[1].ends_with(".rdb") => false,
+                None => keys.insert(format!("{prefix}/{}", parts.join("/"))),
+            };
+        }
+    };
+    for (root, prefix) in [(&c.romfs, "romfs"), (&c.exefs, "exefs"), (&c.cheats, "cheats")] {
+        if let Some(r) = root {
+            walk(r, prefix, false);
+        }
+    }
+    if let Some(l) = &c.loose_data {
+        walk(l, "romfs", true);
+    }
+    keys
+}
+
+/// Whether two contents are separate parts: both change something, and nothing in common.
+pub fn are_parts(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    !a.is_empty() && !b.is_empty() && a.is_disjoint(b)
 }
 
 pub fn load_library() -> Vec<InstalledMod> {
@@ -426,13 +510,17 @@ fn convert_to_options(m: &mut InstalledMod) -> Result<()> {
     Ok(())
 }
 
-fn new_option(prepared: &PreparedInstall, c: &Candidate, gb_file: Option<u64>) -> ModOption {
-    let label = if c.label == "." {
+/// The name a candidate gets as an option: its folder, or the archive's name.
+pub fn candidate_label(prepared: &PreparedInstall, c: &Candidate) -> String {
+    if c.label == "." {
         clean_name(&prepared.source.file_stem().unwrap_or_default().to_string_lossy())
     } else {
         clean_name(c.label.rsplit('/').next().unwrap_or(&c.label))
-    };
-    ModOption { label, dir: format!("opt-{}", unique_suffix()), gb_file }
+    }
+}
+
+fn new_option(prepared: &PreparedInstall, c: &Candidate, gb_file: Option<u64>) -> ModOption {
+    ModOption { label: candidate_label(prepared, c), dir: format!("opt-{}", unique_suffix()), gb_file }
 }
 
 fn copy_candidate(c: &Candidate, dest: &Path) -> Result<()> {
@@ -646,6 +734,48 @@ fn unique_suffix() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_parts_from_variants_and_splits() {
+        let tmp = std::env::temp_dir().join(format!("acmm-parts-{}", unique_suffix()));
+        // Gear and tunic change different assets; the long/short hair dresses the same ones.
+        for (dir, ktids) in [("Collection/Gear", [1u32, 2]), ("Collection/Tunic", [3, 4]), ("Dress/Long", [5, 6]), ("Dress/Short", [5, 6])] {
+            let d = tmp.join(dir).join("romfs/asset/data");
+            std::fs::create_dir_all(&d).unwrap();
+            for k in ktids {
+                std::fs::write(d.join(format!("0x{k:08x}.file")), [k as u8; 4]).unwrap();
+            }
+        }
+        let keys = |dir: &str| {
+            let p = prepare_install(&tmp.join(dir)).unwrap();
+            p.candidates.iter().flat_map(candidate_keys).collect::<BTreeSet<_>>()
+        };
+        assert!(are_parts(&keys("Collection/Gear"), &keys("Collection/Tunic")));
+        assert!(!are_parts(&keys("Dress/Long"), &keys("Dress/Short")));
+        assert_eq!(keys("Collection/Gear"), ["asset:0x00000001", "asset:0x00000002"].map(String::from).into());
+
+        let prep = prepare_install(&tmp.join("Collection")).unwrap();
+        let mut meta = prep.meta.clone();
+        meta.name = "Collection".into();
+        let id = commit_install(&prep, &[0, 1], meta, InstallTarget::New, None).unwrap();
+        let mut m = load_one(&id).unwrap();
+        assert!(m.options_look_like_parts());
+        let dress = prepare_install(&tmp.join("Dress")).unwrap();
+        let did = commit_install(&dress, &[0, 1], dress.meta.clone(), InstallTarget::New, None).unwrap();
+        assert!(!load_one(&did).unwrap().options_look_like_parts());
+
+        let new_ids = m.split_options().unwrap();
+        assert_eq!(new_ids.len(), 1);
+        let other = load_one(&new_ids[0]).unwrap();
+        let mut split: Vec<(String, Vec<u32>)> =
+            [&m, &other].iter().map(|x| (x.meta.name.clone(), x.contents.data.keys().map(|k| k.0).collect())).collect();
+        split.sort();
+        assert_eq!(split, [("Collection (Gear)".to_string(), vec![1, 2]), ("Collection (Tunic)".to_string(), vec![3, 4])]);
+        for id in [id, did, new_ids[0].clone()] {
+            remove_mod(&load_one(&id).unwrap()).unwrap();
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
 
     #[test]
     fn finds_nested_options() {
