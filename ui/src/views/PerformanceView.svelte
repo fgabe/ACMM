@@ -2,6 +2,7 @@
   import { api, PERF_BUILD, PERF_SOURCE_MODS, type PerfSettings } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
+  import ApplyBar from '../components/ApplyBar.svelte';
   import { store } from '../lib/store.svelte';
 
   type Preset = { id: string; label: string; note: string; values?: Omit<PerfSettings, 'enabled' | 'preset'> };
@@ -138,6 +139,7 @@
     {:else}
       <span class="target muted" title="Use your .xci/.nsp in Settings to have this checked"><Icon name="check" size={14} stroke={2.4} />Patches for game version 1.3.0</span>
     {/if}
+    <ApplyBar />
   </div>
 
   <div class="split" class:off={!perf.enabled}>
