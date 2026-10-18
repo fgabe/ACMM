@@ -125,7 +125,15 @@
         </div>
         <p class="muted small">Pick the base game and its update together (a combined XCI like yours holds both). Your files are only read, never changed. The app keeps just the 8 RDB files it needs (about 14 MB) and reads the files again when they change.</p>
       {:else if mode === 'dump'}
-        <p class="muted">The dumped <span class="mono">romfs</span> folder (it contains <span class="mono">asset/CharacterEditor.rdb</span>). In Citron, Eden or yuzu: right-click the game → <em>Dump RomFS</em>.</p>
+        <p class="muted">A folder with the game's <span class="mono">asset/*.rdb</span> files: a full RomFS dump, or just those 8 files (about 14 MB). In Citron, Eden or yuzu: right-click the game → <em>Dump RomFS</em>.</p>
+        <details class="howto">
+          <summary>Playing on a Switch, with no game files on this computer?</summary>
+          <ol>
+            <li>On the Switch, open nxdumptool → Age of Calamity → RomFS options, set <em>Use update</em> to your installed update, and dump the RomFS.</li>
+            <li>Copy <span class="mono">SD:/switch/nxdumptool/RomFS/…/asset/*.rdb</span> (the 8 small <span class="mono">.rdb</span> files, not the big <span class="mono">.rdb.bin</span> ones) into an <span class="mono">asset</span> folder on this computer, then delete the dump from the SD card.</li>
+            <li>Pick that folder here, and choose <em>Switch SD card…</em> under Output below.</li>
+          </ol>
+        </details>
         <div class="row">
           <span class="path mono truncate" class:unset={!s?.romfs || !!s?.game_source} title={s?.game_source ? '' : (s?.romfs ?? '')}>{s?.romfs && !s.game_source ? s.romfs : 'Not set'}</span>
           <button class="btn" onclick={() => pickRomfs()}><Icon name="folder" size={15} />Browse…</button>
@@ -312,6 +320,20 @@
   }
   .soft {
     color: var(--text-soft);
+  }
+  .howto {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-soft);
+  }
+  .howto summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .howto ol {
+    margin: 6px 0 0;
+    padding-left: 20px;
   }
   .welcome {
     padding: var(--space-3) var(--space-4);

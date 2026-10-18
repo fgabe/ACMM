@@ -116,11 +116,14 @@ pub fn atmosphere_root(out: &Path) -> Option<PathBuf> {
     (title.eq_ignore_ascii_case(TITLE_ID) && is(contents, "contents") && is(atmosphere, "atmosphere")).then(|| atmosphere.to_path_buf())
 }
 
-/// Accepts either the `romfs` folder itself or a folder containing it.
+/// Accepts the `romfs` folder, a folder containing it, or the `asset` folder itself.
+/// Only `asset/*.rdb` is needed, so a folder with just those 8 files works too.
 pub fn resolve_romfs(path: &Path) -> Option<PathBuf> {
-    [path.to_path_buf(), path.join("romfs")]
-        .into_iter()
-        .find(|p| p.join("asset").join("CharacterEditor.rdb").is_file())
+    let mut candidates = vec![path.to_path_buf(), path.join("romfs")];
+    if path.join("CharacterEditor.rdb").is_file() {
+        candidates.push(path.parent()?.to_path_buf());
+    }
+    candidates.into_iter().find(|p| p.join("asset").join("CharacterEditor.rdb").is_file())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
