@@ -57,6 +57,8 @@ export type ModRow = {
   loses: number;
   options: string[];
   active_option: number;
+  parts: boolean;
+  parts_on: boolean[];
   gb_id: number | null;
   update: boolean;
   dlc: number[];
@@ -88,9 +90,9 @@ export type ModMeta = {
 };
 
 export type ModDetails = { files: string[]; patches: Record<string, number>; unknown: string[]; dir: string };
-export type ExistingMod = { id: string; name: string; options: string[]; same_file: number | null; gb_files: (number | null)[] };
+export type ExistingMod = { id: string; name: string; options: string[]; same_file: number | null; gb_files: (number | null)[]; takes_parts: boolean };
 export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null; parts: boolean };
-export type InstallTarget = { kind: 'new' } | { kind: 'add_option'; id: string } | { kind: 'replace'; id: string; option: number };
+export type InstallTarget = { kind: 'new' } | { kind: 'add_option'; id: string; part: boolean } | { kind: 'replace'; id: string; option: number };
 
 export type GbSort = 'MostDownloaded' | 'Newest' | 'LatestUpdated' | 'MostLiked' | 'MostViewed';
 export type GbRow = {
@@ -126,7 +128,7 @@ export type Fix =
   | { kind: 'open_settings' }
   | { kind: 'game_banana'; gb_id: number }
   | { kind: 'import_and_disable'; dir: string; folders: string[] }
-  | { kind: 'split_options' };
+  | { kind: 'use_as_parts' };
 export type Issue = { severity: 'info' | 'warning' | 'error'; mod_id: string | null; mod_name: string | null; title: string; detail: string; fixes: Fix[] };
 export type PlannedMod = { name: string; enabled: boolean; plan: { kind: 'installed'; id: string } | { kind: 'download'; mod_id: number; files: number[] } | { kind: 'missing' } };
 export type ImportPreview = { name: string; game_version: string | null; has_perf: boolean; mods: PlannedMod[] };
@@ -163,6 +165,8 @@ export const api = {
   commitInstall: (token: number, choices: number[], meta: ModMeta, target: InstallTarget) =>
     invoke<string>('commit_install', { token, choices, meta, target }),
   setOption: (id: string, index: number) => invoke<void>('set_option', { id, index }),
+  setPart: (id: string, index: number, on: boolean) => invoke<void>('set_part', { id, index, on }),
+  setPartsMode: (id: string, parts: boolean) => invoke<void>('set_parts_mode', { id, parts }),
   removeOption: (id: string, index: number) => invoke<void>('remove_option', { id, index }),
   gbList: (sort: GbSort) => invoke<GbRow[]>('gb_list', { sort }),
   gbPage: (id: number) => invoke<GbPage>('gb_page', { id }),
@@ -184,7 +188,6 @@ export const api = {
   importPreview: (source: string) => invoke<ImportPreview>('import_preview', { source }),
   importProfile: (source: string, name: string, applyPerf: boolean) => invoke<string>('import_profile', { source, name, applyPerf }),
   importAndDisable: (dir: string, folders: string[]) => invoke<string>('import_and_disable', { dir, folders }),
-  splitOptions: (id: string) => invoke<number>('split_options', { id }),
   launcherStatus: () => invoke<LauncherStatus>('launcher_status'),
   installLauncher: () => invoke<LauncherStatus>('install_launcher'),
   removeLauncher: () => invoke<LauncherStatus>('remove_launcher'),

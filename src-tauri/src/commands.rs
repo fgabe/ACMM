@@ -141,6 +141,9 @@ pub struct ModRow {
     loses: usize,
     options: Vec<String>,
     active_option: usize,
+    /// The options are parts used together; `parts_on` says which are on.
+    parts: bool,
+    parts_on: Vec<bool>,
     gb_id: Option<u64>,
     update: bool,
     /// DLC packs whose assets this mod replaces.
@@ -208,6 +211,8 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
                 loses,
                 options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
                 active_option: m.meta.active_option,
+                parts: m.meta.parts,
+                parts_on: m.meta.options.iter().map(|o| !m.meta.parts_off.contains(&o.dir)).collect(),
                 gb_id: m.meta.gamebanana.as_ref().map(|g| g.mod_id),
                 update: s.gb_updates.contains_key(&m.id),
                 dlc: s.index.as_ref().map_or_else(Vec::new, |i| {
@@ -228,8 +233,8 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         mods,
         pending: {
             let profile = &s.settings.current_profile;
-            let switched = s.profiles.applied_options.get(profile).map_or(0, |applied| {
-                enabled.iter().filter(|m| applied.get(&m.id).is_some_and(|&o| o != m.meta.active_option)).count()
+            let switched = s.profiles.applied_selection.get(profile).map_or(0, |applied| {
+                enabled.iter().filter(|m| applied.get(&m.id).is_some_and(|o| *o != m.meta.selection())).count()
             });
             // Turning the panel off is a change; while it's on, any setting change is.
             let applied = s.settings.applied_perf.as_ref();
@@ -461,6 +466,8 @@ pub struct ExistingMod {
     same_file: Option<usize>,
     /// GameBanana file each option was installed from.
     gb_files: Vec<Option<u64>>,
+    /// A new part can join it: it already uses parts, or has a single option.
+    takes_parts: bool,
 }
 
 impl ExistingMod {
@@ -471,6 +478,7 @@ impl ExistingMod {
             options: m.meta.options.iter().map(|o| o.label.clone()).collect(),
             same_file: file.and_then(|f| m.meta.options.iter().position(|o| o.gb_file == Some(f))),
             gb_files: m.meta.options.iter().map(|o| o.gb_file).collect(),
+            takes_parts: m.meta.parts || m.meta.options.len() <= 1,
         }
     }
 }
@@ -489,8 +497,8 @@ pub struct InstallPreview {
     preview: Option<String>,
     /// Installed mod from the same GameBanana page, offered as a target.
     existing: Option<ExistingMod>,
-    /// The download changes nothing that the page's installed mods change: it's a separate
-    /// part to install as its own mod, not another variant.
+    /// The download changes nothing that the page's installed mod changes: it's another
+    /// part to use together with it, not another variant.
     parts: bool,
 }
 
@@ -517,7 +525,6 @@ fn register_pending(app: &AppHandle, prepared: PreparedInstall, gb: Option<GbCon
     // overlapping content a variant, and content with nothing in common a separate part.
     let mut existing = None;
     let mut parts = false;
-    let mut meta = prepared.meta.clone();
     if let Some(g) = &gb {
         let keys: std::collections::BTreeSet<String> = prepared.candidates.iter().flat_map(mods::candidate_keys).collect();
         let same = page_mods(&s.library, g.mod_id).find(|m| m.meta.options.iter().any(|o| o.gb_file == Some(g.file_id)));
@@ -529,15 +536,12 @@ fn register_pending(app: &AppHandle, prepared: PreparedInstall, gb: Option<GbCon
                 parts = existing.is_some();
             }
         }
-        if parts && prepared.candidates.len() == 1 {
-            meta.name = format!("{} ({})", meta.name, mods::candidate_label(&prepared, &prepared.candidates[0]));
-        }
     }
     let preview = InstallPreview {
         token,
         source: prepared.source.display().to_string(),
         options: prepared.candidates.iter().map(|c| c.label.clone()).collect(),
-        meta,
+        meta: prepared.meta.clone(),
         preview: prepared.preview.as_deref().and_then(image_data_url),
         existing,
         parts,
@@ -694,6 +698,26 @@ pub fn set_option(app: AppHandle, state: State<'_, AppState>, id: String, index:
     let mut s = state.lock();
     let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
     m.set_active_option(index).map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_part(app: AppHandle, state: State<'_, AppState>, id: String, index: usize, on: bool) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    m.set_part(index, on).map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_parts_mode(app: AppHandle, state: State<'_, AppState>, id: String, parts: bool) -> CmdResult<()> {
+    let mut s = state.lock();
+    let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
+    m.set_parts_mode(parts).map_err(|e| format!("{e:#}"))?;
     drop(s);
     changed(&app);
     Ok(())
@@ -1021,22 +1045,6 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
         perf_on: s.settings.perf.enabled,
         perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60,
     })
-}
-
-/// Make each option of a mod its own mod, placed right after it and on or off like it.
-#[tauri::command]
-pub fn split_options(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<usize> {
-    let mut s = state.lock();
-    let mut m = s.mod_by_id(&id).cloned().ok_or("mod not found")?;
-    let ids = m.split_options().map_err(|e| format!("{e:#}"))?;
-    s.reload_library();
-    s.profiles.place_after(&id, &ids);
-    s.save()?;
-    let line = s.push_log(Level::Success, format!("Split {} into {} mods", m.meta.name, ids.len() + 1));
-    drop(s);
-    let _ = app.emit("log", line);
-    changed(&app);
-    Ok(ids.len() + 1)
 }
 
 /// Import emulator mod folders into ACMM (unless already imported) and move them out of
@@ -1469,8 +1477,8 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                         let mut s = state.lock();
                         s.merging = false;
                         if result.is_ok() {
-                            let options = s.library.iter().map(|m| (m.id.clone(), m.meta.active_option)).collect();
-                            s.profiles.applied_options.insert(profile.clone(), options);
+                            let options = s.library.iter().map(|m| (m.id.clone(), m.meta.selection())).collect();
+                            s.profiles.applied_selection.insert(profile.clone(), options);
                             s.profiles.applied.insert(profile.clone(), order.clone());
                             s.settings.applied_perf = Some(perf_applied.clone());
                             let _ = s.settings.save();

@@ -40,6 +40,12 @@ pub struct SharedGb {
     pub files: Vec<u64>,
     /// The option that's switched on.
     pub active_file: Option<u64>,
+    /// The files are parts used together rather than variants.
+    #[serde(default)]
+    pub parts: bool,
+    /// Parts switched off.
+    #[serde(default)]
+    pub off_files: Vec<u64>,
 }
 
 pub fn export(name: &str, order: &[ProfileMod], library: &[InstalledMod], game_version: Option<String>, perf: Option<PerfSettings>) -> SharedProfile {
@@ -54,6 +60,8 @@ pub fn export(name: &str, order: &[ProfileMod], library: &[InstalledMod], game_v
                 mod_id: g.mod_id,
                 files: m.meta.options.iter().filter_map(|o| o.gb_file).collect(),
                 active_file: m.meta.options.get(m.meta.active_option).and_then(|o| o.gb_file),
+                parts: m.meta.parts,
+                off_files: m.meta.options.iter().filter(|o| m.meta.parts_off.contains(&o.dir)).filter_map(|o| o.gb_file).collect(),
             }),
         })
         .collect();
@@ -141,17 +149,23 @@ pub fn download_mod(sm: &SharedMod, progress: &mut dyn FnMut(&str, u64, u64)) ->
         meta.gamebanana = Some(super::mods::GbLink { mod_id: g.mod_id, modified });
         let target = match &id {
             None => InstallTarget::New,
-            Some(existing) => InstallTarget::AddOption { id: existing.clone() },
+            Some(existing) => InstallTarget::AddOption { id: existing.clone(), part: g.parts },
         };
         id = Some(super::mods::commit_install(&prepared, &[0], meta, target, Some(file))?);
     }
     let id = id.context("the shared mod lists no files")?;
-    // Switch to the option the sharer had on.
-    if let Some(active) = g.active_file
-        && let Some(mut m) = super::mods::load_library().into_iter().find(|m| m.id == id)
-            && let Some(i) = m.meta.options.iter().position(|o| o.gb_file == Some(active)) {
-                m.set_active_option(i)?;
+    // Switch on what the sharer had on.
+    if let Some(mut m) = super::mods::load_library().into_iter().find(|m| m.id == id) {
+        if g.parts {
+            for f in &g.off_files {
+                if let Some(i) = m.meta.options.iter().position(|o| o.gb_file == Some(*f)) {
+                    let _ = m.set_part(i, false);
+                }
             }
+        } else if let Some(i) = g.active_file.and_then(|a| m.meta.options.iter().position(|o| o.gb_file == Some(a))) {
+            m.set_active_option(i)?;
+        }
+    }
     Ok(id)
 }
 
@@ -166,7 +180,7 @@ mod tests {
             game_version: Some("1.3.0".into()),
             perf: None,
             mods: vec![
-                SharedMod { name: "Impa - Uchiha Armor".into(), version: String::new(), enabled: true, gamebanana: Some(SharedGb { mod_id: 548628, files: vec![1], active_file: Some(1) }) },
+                SharedMod { name: "Impa - Uchiha Armor".into(), version: String::new(), enabled: true, gamebanana: Some(SharedGb { mod_id: 548628, files: vec![1], active_file: Some(1), parts: false, off_files: vec![] }) },
                 SharedMod { name: "My local edit".into(), version: String::new(), enabled: false, gamebanana: None },
             ],
         }
@@ -193,7 +207,7 @@ mod tests {
             name: page.summary.name.clone(),
             version: String::new(),
             enabled: true,
-            gamebanana: Some(SharedGb { mod_id: 547943, files: files.clone(), active_file: files.last().copied() }),
+            gamebanana: Some(SharedGb { mod_id: 547943, files: files.clone(), active_file: files.last().copied(), parts: false, off_files: vec![] }),
         };
         let id = download_mod(&shared, &mut |_, _, _| {}).unwrap();
         let m = crate::mods::load_library().into_iter().find(|m| m.id == id).unwrap();

@@ -405,36 +405,6 @@
     width: 16px;
     height: 16px;
   }
-  .seg {
-    display: inline-flex;
-    align-self: flex-start;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .seg button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 34px;
-    padding: 0 14px;
-    border: 0;
-    border-right: 1px solid var(--line);
-    background: transparent;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--ease);
-  }
-  .seg button:last-child {
-    border-right: 0;
-  }
-  .seg button:hover {
-    background: var(--hover);
-  }
-  .seg button.on {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
   .swatch {
     width: 10px;
     height: 10px;

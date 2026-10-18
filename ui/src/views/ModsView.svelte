@@ -123,15 +123,11 @@
     }
   }
 
-  async function splitOptions() {
-    if (!sel) return;
-    const { id, name, options } = sel;
-    const body = `Each of the ${options.length} options of "${name}" becomes its own mod, so they can all be on together. Use this when they're parts (like an outfit and a weapon) rather than versions of the same thing.`;
-    if (await store.confirm('Split into separate mods?', body, 'Split')) {
-      const n = await store.run(() => api.splitOptions(id));
-      if (n) store.toast('ok', `Split into ${n} mods`);
-    }
+  async function setPartsMode(parts: boolean) {
+    if (sel && sel.parts !== parts) await store.run(() => api.setPartsMode(sel!.id, parts));
   }
+
+  const partsOn = (m: { parts_on: boolean[] }) => m.parts_on.filter(Boolean).length;
 
   async function addOptionFromFile() {
     const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
@@ -268,7 +264,7 @@
                 >
               </td>
               <td class="c-pos mono muted">{i + 1}</td>
-              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
+              <td class="c-name"><span class="truncate name">{m.name}</span>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1 && m.parts}<span class="badge-opt" title={m.options.filter((_, i) => m.parts_on[i]).join(', ')}>{partsOn(m)}/{m.options.length} parts</span>{:else if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</td>
               <td class="c-ver mono soft truncate">{m.version || '—'}</td>
               <td class="c-cat soft truncate">{m.category || '—'}</td>
               <td class="c-status {st.cls}">
@@ -381,24 +377,40 @@
               <p class="muted">Downloads with several variants (like 720p / 1080p / 1440p) install as options you can switch between here. You can also add a variant from a file.</p>
             </div>
           {:else}
-            <p class="muted small-text">Only the selected option is merged. Switching marks the profile as changed; Apply to use it.</p>
-            <div class="opt-list" role="radiogroup" aria-label="Options of {sel.name}">
+            {#if sel.options.length > 1}
+              <div class="seg" role="radiogroup" aria-label="How the options of {sel.name} work">
+                <button role="radio" aria-checked={!sel.parts} class:on={!sel.parts} onclick={() => setPartsMode(false)}>Pick one</button>
+                <button role="radio" aria-checked={sel.parts} class:on={sel.parts} onclick={() => setPartsMode(true)}>Use together</button>
+              </div>
+            {/if}
+            <p class="muted small-text">
+              {sel.parts
+                ? 'Parts that change different things (like an outfit and a weapon): every ticked part is merged.'
+                : 'Versions of the same thing (like 720p / 1080p): only the selected one is merged.'}
+              Changes mark the profile as changed; Apply to use them.
+            </p>
+            <div class="opt-list" role={sel.parts ? 'group' : 'radiogroup'} aria-label="Options of {sel.name}">
               {#each sel.options as label, i (i)}
-                <div class="opt" class:on={sel.active_option === i}>
-                  <button role="radio" aria-checked={sel.active_option === i} class="opt-pick" onclick={() => store.run(() => api.setOption(sel.id, i))}>
-                    <span class="radio" aria-hidden="true"><span></span></span>
-                    <span class="truncate">{label}</span>
-                  </button>
+                {@const on = sel.parts ? sel.parts_on[i] : sel.active_option === i}
+                <div class="opt" class:on>
+                  {#if sel.parts}
+                    <button role="checkbox" aria-checked={on} class="opt-pick" disabled={on && partsOn(sel) === 1} title={on && partsOn(sel) === 1 ? 'One part stays on; turn the whole mod off instead' : ''} onclick={() => store.run(() => api.setPart(sel.id, i, !on))}>
+                      <span class="box" aria-hidden="true">{#if on}<Icon name="check" size={12} stroke={3} />{/if}</span>
+                      <span class="truncate">{label}</span>
+                    </button>
+                  {:else}
+                    <button role="radio" aria-checked={on} class="opt-pick" onclick={() => store.run(() => api.setOption(sel.id, i))}>
+                      <span class="radio" aria-hidden="true"><span></span></span>
+                      <span class="truncate">{label}</span>
+                    </button>
+                  {/if}
                   <button class="btn icon ghost" aria-label="Remove option {label}" title="Remove this option" disabled={sel.options.length < 2} onclick={() => removeOption(i, label)}><Icon name="trash" size={14} /></button>
                 </div>
               {/each}
             </div>
-            {#if sel.options.length > 1}
-              <button class="btn" onclick={splitOptions}><Icon name="mods" size={15} />Split into separate mods</button>
-            {/if}
           {/if}
           {#if isGb}
-            <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />Get variants on GameBanana</button>
+            <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />{sel.parts ? 'More on GameBanana' : 'Get variants on GameBanana'}</button>
           {:else}
             <button class="btn" onclick={addOptionFromFile}><Icon name="plus" size={15} />Add option from file…</button>
           {/if}
@@ -853,6 +865,28 @@
   }
   .opt.on .radio {
     border-color: var(--accent);
+  }
+  .box {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 2px solid var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .opt.on .box {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .opt-pick:disabled {
+    cursor: default;
+  }
+  .opt-pick:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .opt.on .radio span {
     width: 6px;

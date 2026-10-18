@@ -216,7 +216,7 @@
             {/each}
           </ul>
           {#if page.files.length > 1}
-            <p class="muted small">Files that change the same things (like 720p and 1080p) install as options of one mod you switch between. Files that change different things install as separate mods, so you can use them together.</p>
+            <p class="muted small">Files from one page install as one mod. Ones that change the same things (like 720p and 1080p) become options you pick between; ones that change different things become parts you can use together.</p>
           {/if}
         {/if}
         {/if}

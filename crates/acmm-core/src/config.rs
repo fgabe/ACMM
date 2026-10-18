@@ -139,9 +139,10 @@ pub struct Profiles {
     /// What each profile looked like when it was last applied.
     #[serde(default)]
     pub applied: BTreeMap<String, Vec<ProfileMod>>,
-    /// Active option of each mod when the profile was last applied.
+    /// Each mod's option choice ([`crate::mods::ModMeta::selection`]) when the profile was
+    /// last applied.
     #[serde(default)]
-    pub applied_options: BTreeMap<String, BTreeMap<String, usize>>,
+    pub applied_selection: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Profiles {
@@ -173,19 +174,6 @@ impl Profiles {
             return added + removed;
         }
         now.iter().zip(&then).filter(|(a, b)| a != b).count()
-    }
-
-    /// Move `ids` right after `anchor` in every profile, on or off like it.
-    pub fn place_after(&mut self, anchor: &str, ids: &[String]) {
-        for list in self.profiles.values_mut() {
-            list.retain(|m| !ids.contains(&m.id));
-            if let Some(i) = list.iter().position(|m| m.id == anchor) {
-                let enabled = list[i].enabled;
-                for (k, id) in ids.iter().enumerate() {
-                    list.insert(i + 1 + k, ProfileMod { id: id.clone(), enabled });
-                }
-            }
-        }
     }
 
     /// Make sure every installed mod appears exactly once in every profile and

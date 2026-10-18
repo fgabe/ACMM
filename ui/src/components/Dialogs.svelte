@@ -18,10 +18,13 @@
     const ex = install.existing;
     targetId = ex?.id ?? store.mods[0]?.id ?? '';
     replaceIdx = ex?.same_file ?? 0;
-    kind = ex && !install.parts ? (ex.same_file !== null ? 'replace' : 'add_option') : 'new';
+    // Another part of a mod joins it; a part that can't (the mod has variants) goes alone.
+    kind = !ex || (install.parts && !ex.takes_parts) ? 'new' : ex.same_file !== null ? 'replace' : 'add_option';
   });
 
   const targetMod = $derived(store.mods.find((m) => m.id === targetId));
+  // Joining a mod that uses parts, or the page's mod when this file changes different things.
+  const asPart = $derived(!!targetMod && (targetMod.parts || (!!install?.parts && targetId === install.existing?.id)));
   const targetOptions = $derived(targetMod ? (targetMod.options.length ? targetMod.options : ['Current content']) : []);
 
   function toggleChoice(i: number, on: boolean) {
@@ -31,7 +34,7 @@
 
   function target(): InstallTarget {
     if (kind === 'new' || !targetId) return { kind: 'new' };
-    if (kind === 'add_option') return { kind: 'add_option', id: targetId };
+    if (kind === 'add_option') return { kind: 'add_option', id: targetId, part: asPart };
     return { kind: 'replace', id: targetId, option: replaceIdx };
   }
 
@@ -82,7 +85,7 @@
         <label class="option"><input type="radio" name="kind" checked={kind === 'new'} onchange={() => (kind = 'new')} />A new mod</label>
         <label class="option">
           <input type="radio" name="kind" checked={kind === 'add_option'} onchange={() => (kind = 'add_option')} />
-          {chosen.length > 1 ? 'New options of' : 'A new option of'}
+          {asPart ? (chosen.length > 1 ? 'New parts of' : 'A new part of') : chosen.length > 1 ? 'New options of' : 'A new option of'}
         </label>
         <label class="option" class:disabled={chosen.length > 1}>
           <input type="radio" name="kind" disabled={chosen.length > 1} checked={kind === 'replace'} onchange={() => (kind = 'replace')} />
@@ -99,6 +102,9 @@
               </select>
             {/if}
           </div>
+          {#if kind === 'add_option' && install.parts && targetId === install.existing?.id}
+            <p class="hint muted">This file changes different things from what you have, so it's another part: both stay on, and you can turn each one off in the mod's Options tab.</p>
+          {/if}
         {/if}
       </fieldset>
     {/if}
@@ -159,6 +165,11 @@
 {/if}
 
 <style>
+  .hint {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
   p {
     margin: 0;
   }

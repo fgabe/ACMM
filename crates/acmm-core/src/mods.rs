@@ -36,7 +36,30 @@ pub struct ModMeta {
     /// Alternative contents; empty means the content sits at the mod root.
     pub options: Vec<ModOption>,
     pub active_option: usize,
+    /// The options are parts that can be on together (like an outfit and a weapon), not
+    /// variants to pick one of.
+    pub parts: bool,
+    /// Parts switched off, by option folder.
+    pub parts_off: Vec<String>,
     pub gamebanana: Option<GbLink>,
+}
+
+impl ModMeta {
+    /// Which options are in use, in priority order.
+    pub fn active_options(&self) -> Vec<usize> {
+        if self.parts {
+            (0..self.options.len()).filter(|&i| !self.parts_off.contains(&self.options[i].dir)).collect()
+        } else if self.options.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.active_option.min(self.options.len() - 1)]
+        }
+    }
+
+    /// Compact form of the option choice, to tell whether it changed since the last apply.
+    pub fn selection(&self) -> String {
+        if self.parts { format!("parts-off:{}", self.parts_off.join(",")) } else { self.active_option.to_string() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -63,8 +86,12 @@ pub struct GbLink {
 pub enum InstallTarget {
     /// A new mod. Several chosen candidates become its options.
     New,
-    /// Extra options on an existing mod.
-    AddOption { id: String },
+    /// Extra options on an existing mod; with `part`, parts used together with the others.
+    AddOption {
+        id: String,
+        #[serde(default)]
+        part: bool,
+    },
     /// Replace one option's content (or the whole content of a mod without options).
     Replace { id: String, option: usize },
 }
@@ -98,16 +125,36 @@ impl InstalledMod {
         write_json(&self.dir.join(META_FILE), &self.meta)
     }
 
-    /// Folder holding the active content (`romfs/`, `exefs/`).
-    pub fn content_root(&self) -> PathBuf {
-        content_root(&self.dir, &self.meta)
-    }
-
     pub fn set_active_option(&mut self, index: usize) -> Result<()> {
         ensure!(index < self.meta.options.len(), "no such option");
         self.meta.active_option = index;
         self.save_meta()?;
-        self.contents = scan_mod(&self.content_root());
+        self.contents = scan_active(&self.dir, &self.meta);
+        Ok(())
+    }
+
+    /// Switch one part on or off.
+    pub fn set_part(&mut self, index: usize, on: bool) -> Result<()> {
+        ensure!(self.meta.parts, "this mod's options aren't parts");
+        let dir = self.meta.options.get(index).context("no such option")?.dir.clone();
+        let mut meta = self.meta.clone();
+        meta.parts_off.retain(|d| d != &dir);
+        if !on {
+            meta.parts_off.push(dir);
+            ensure!(!meta.active_options().is_empty(), "keep at least one part on, or turn the whole mod off");
+        }
+        self.meta = meta;
+        self.save_meta()?;
+        self.contents = scan_active(&self.dir, &self.meta);
+        Ok(())
+    }
+
+    /// Use the options as parts (all on) or as variants (pick one).
+    pub fn set_parts_mode(&mut self, parts: bool) -> Result<()> {
+        self.meta.parts = parts;
+        self.meta.parts_off.clear();
+        self.save_meta()?;
+        self.contents = scan_active(&self.dir, &self.meta);
         Ok(())
     }
 
@@ -119,8 +166,12 @@ impl InstalledMod {
         if self.meta.active_option >= index && self.meta.active_option > 0 {
             self.meta.active_option -= 1;
         }
+        self.meta.parts_off.retain(|d| d != &opt.dir);
+        if self.meta.parts && self.meta.active_options().is_empty() {
+            self.meta.parts_off.clear();
+        }
         self.save_meta()?;
-        self.contents = scan_mod(&self.content_root());
+        self.contents = scan_active(&self.dir, &self.meta);
         Ok(())
     }
 }
@@ -134,49 +185,40 @@ impl InstalledMod {
         self.meta.options.iter().map(|o| content_keys(&scan_mod(&self.dir.join("options").join(&o.dir)))).collect()
     }
 
-    /// Several options that change entirely different things: parts installed as variants
-    /// by mistake, so only one of them can ever be on.
+    /// Several variants that change entirely different things: parts installed as variants,
+    /// so only one of them can be on.
     pub fn options_look_like_parts(&self) -> bool {
-        let keys = self.option_keys();
-        keys.len() > 1 && keys.iter().enumerate().all(|(i, a)| keys[i + 1..].iter().all(|b| are_parts(a, b)))
-    }
-
-    /// Turn every option but the first into its own mod, named after the option. Returns
-    /// the new mods' ids; this mod keeps the first option.
-    pub fn split_options(&mut self) -> Result<Vec<String>> {
-        ensure!(self.meta.options.len() > 1, "this mod has only one option");
-        let base = self.meta.name.clone();
-        let rest = self.meta.options.split_off(1);
-        let mut ids = Vec::new();
-        for opt in rest {
-            let mut meta = self.meta.clone();
-            meta.name = format!("{base} ({})", opt.label);
-            meta.active_option = 0;
-            let id = format!("{}-{}", slug(&meta.name), unique_suffix());
-            let dest = staging_dir(&id);
-            std::fs::create_dir_all(dest.join("options"))?;
-            std::fs::rename(self.dir.join("options").join(&opt.dir), dest.join("options").join(&opt.dir))?;
-            if let Some(p) = self.preview_path() {
-                std::fs::copy(&p, dest.join(p.file_name().unwrap_or_default()))?;
-            }
-            meta.options = vec![opt];
-            write_json(&dest.join(META_FILE), &meta)?;
-            publish_staged(&id)?;
-            ids.push(id);
-        }
-        self.meta.name = format!("{base} ({})", self.meta.options[0].label);
-        self.meta.active_option = 0;
-        self.save_meta()?;
-        self.contents = scan_mod(&self.content_root());
-        Ok(ids)
+        !self.meta.parts && all_parts(&self.option_keys())
     }
 }
 
-fn content_root(dir: &Path, meta: &ModMeta) -> PathBuf {
-    match meta.options.get(meta.active_option).or(meta.options.first()) {
-        Some(opt) => dir.join("options").join(&opt.dir),
-        None => dir.to_path_buf(),
+/// Folders holding the content in use (`romfs/`, `exefs/`): the mod root, the chosen
+/// variant, or every part that's on.
+fn active_roots(dir: &Path, meta: &ModMeta) -> Vec<PathBuf> {
+    if meta.options.is_empty() {
+        return vec![dir.to_path_buf()];
     }
+    meta.active_options().into_iter().map(|i| dir.join("options").join(&meta.options[i].dir)).collect()
+}
+
+/// The content in use; with several parts on, the first part wins any file they share.
+fn scan_active(dir: &Path, meta: &ModMeta) -> ModContents {
+    let mut all = ModContents::default();
+    for root in active_roots(dir, meta) {
+        let c = scan_mod(&root);
+        for (k, p) in c.data {
+            all.data.entry(k).or_insert(p);
+        }
+        for (k, p) in c.rdbs {
+            all.rdbs.entry(k).or_insert(p);
+        }
+        for (k, p) in c.files {
+            all.files.entry(k).or_insert(p);
+        }
+        all.warnings.extend(c.warnings);
+        all.total_bytes += c.total_bytes;
+    }
+    all
 }
 
 /// What a mod's content changes: asset KTIDs and file paths. Two downloads from one page
@@ -217,6 +259,11 @@ pub fn are_parts(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     !a.is_empty() && !b.is_empty() && a.is_disjoint(b)
 }
 
+/// Several contents that are all parts of each other.
+pub fn all_parts(keys: &[BTreeSet<String>]) -> bool {
+    keys.len() > 1 && keys.iter().enumerate().all(|(i, a)| keys[i + 1..].iter().all(|b| are_parts(a, b)))
+}
+
 pub fn load_library() -> Vec<InstalledMod> {
     let mut mods = Vec::new();
     let Ok(read) = std::fs::read_dir(mods_dir()) else { return mods };
@@ -235,7 +282,7 @@ pub fn load_library() -> Vec<InstalledMod> {
             let _ = std::fs::rename(&old_meta, dir.join(META_FILE));
         }
         let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
-        let contents = scan_mod(&content_root(&dir, &meta));
+        let contents = scan_active(&dir, &meta);
         let mut m = InstalledMod { id, dir, meta, contents };
         // Fill in a missing category. Resolution/graphics mods guessed as "Performance"
         // before the Graphics category existed move over too.
@@ -275,7 +322,10 @@ pub fn disable_emulator_mods(title_dir: &Path, folders: &[String]) -> Result<Pat
 pub fn remove_mod(m: &InstalledMod) -> Result<()> {
     let root = mods_dir();
     ensure!(m.dir.starts_with(&root) && m.dir != root, "refusing to delete {}", m.dir.display());
-    std::fs::remove_dir_all(&m.dir).with_context(|| format!("deleting {}", m.dir.display()))
+    // Out of the library in one step first, so a reload can't write into it mid-delete.
+    let trash = root.join(format!("{STAGING_PREFIX}removed-{}", m.id));
+    std::fs::rename(&m.dir, &trash).with_context(|| format!("deleting {}", m.dir.display()))?;
+    std::fs::remove_dir_all(&trash).with_context(|| format!("deleting {}", m.dir.display()))
 }
 
 fn eq_ic(c: &Component, name: &str) -> bool {
@@ -404,7 +454,7 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
         .collect::<Result<_>>()?;
     match target {
         InstallTarget::New => install_new(prepared, &cands, meta, gb_file),
-        InstallTarget::AddOption { id } => {
+        InstallTarget::AddOption { id, part } => {
             let mut m = load_one(&id)?;
             if m.meta.options.is_empty() {
                 convert_to_options(&mut m)?;
@@ -415,7 +465,13 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
                 copy_candidate(c, &m.dir.join("options").join(&opt.dir))?;
                 m.meta.options.push(opt);
             }
-            m.meta.active_option = first_new;
+            // A new part goes on beside the others; a new variant becomes the chosen one.
+            if part {
+                m.meta.parts = true;
+            }
+            if !m.meta.parts {
+                m.meta.active_option = first_new;
+            }
             if meta.gamebanana.is_some() {
                 m.meta.gamebanana = meta.gamebanana.clone();
             }
@@ -469,11 +525,13 @@ fn install_new(prepared: &PreparedInstall, cands: &[&Candidate], meta: ModMeta, 
                 copy_candidate(c, &dest.join("options").join(&opt.dir))?;
                 meta.options.push(opt);
             }
+            // Folders that change different things (gear + tunic) are parts, used together.
+            meta.parts = all_parts(&cands.iter().map(|c| candidate_keys(c)).collect::<Vec<_>>());
+            meta.parts_off.clear();
         }
         meta.installed_at = now_secs();
         if meta.category.is_empty() {
-            let root = content_root(&dest, &meta);
-            meta.category = super::category::guess(&meta.name, &meta.description, Some(&scan_mod(&root)));
+            meta.category = super::category::guess(&meta.name, &meta.description, Some(&scan_active(&dest, &meta)));
         }
         if let Some(preview) = &prepared.preview {
             let ext = preview.extension().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -507,7 +565,7 @@ fn load_one(id: &str) -> Result<InstalledMod> {
     ensure!(!id.contains(['/', '\\']) && !id.contains(".."), "invalid mod id");
     let dir = mods_dir().join(id);
     let meta: ModMeta = read_json(&dir.join(META_FILE))?;
-    let contents = scan_mod(&content_root(&dir, &meta));
+    let contents = scan_active(&dir, &meta);
     Ok(InstalledMod { id: id.to_string(), dir, meta, contents })
 }
 
@@ -528,7 +586,7 @@ fn convert_to_options(m: &mut InstalledMod) -> Result<()> {
 }
 
 /// The name a candidate gets as an option: its folder, or the archive's name.
-pub fn candidate_label(prepared: &PreparedInstall, c: &Candidate) -> String {
+fn candidate_label(prepared: &PreparedInstall, c: &Candidate) -> String {
     if c.label == "." {
         clean_name(&prepared.source.file_stem().unwrap_or_default().to_string_lossy())
     } else {
@@ -753,7 +811,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tells_parts_from_variants_and_splits() {
+    fn tells_parts_from_variants() {
         let tmp = std::env::temp_dir().join(format!("acmm-parts-{}", unique_suffix()));
         // Gear and tunic change different assets; the long/short hair dresses the same ones.
         for (dir, ktids) in [("Collection/Gear", [1u32, 2]), ("Collection/Tunic", [3, 4]), ("Dress/Long", [5, 6]), ("Dress/Short", [5, 6])] {
@@ -771,24 +829,41 @@ mod tests {
         assert!(!are_parts(&keys("Dress/Long"), &keys("Dress/Short")));
         assert_eq!(keys("Collection/Gear"), ["asset:0x00000001", "asset:0x00000002"].map(String::from).into());
 
+        // An archive holding both parts installs as one mod with both on.
+        let ktids = |m: &InstalledMod| m.contents.data.keys().map(|k| k.0).collect::<Vec<_>>();
         let prep = prepare_install(&tmp.join("Collection")).unwrap();
-        let mut meta = prep.meta.clone();
-        meta.name = "Collection".into();
-        let id = commit_install(&prep, &[0, 1], meta, InstallTarget::New, None).unwrap();
+        let id = commit_install(&prep, &[0, 1], prep.meta.clone(), InstallTarget::New, None).unwrap();
         let mut m = load_one(&id).unwrap();
-        assert!(m.options_look_like_parts());
+        assert!(m.meta.parts && !m.options_look_like_parts());
+        assert_eq!(ktids(&m), [1, 2, 3, 4]);
+        let gear = m.meta.options.iter().position(|o| o.label == "Gear").unwrap();
+        m.set_part(gear, false).unwrap();
+        assert_eq!(ktids(&load_one(&id).unwrap()), [3, 4]);
+        assert!(m.set_part(1 - gear, false).is_err(), "one part stays on");
+        m.set_part(gear, true).unwrap();
+        assert_eq!(ktids(&m), [1, 2, 3, 4]);
+
+        // Variants stay pick-one.
         let dress = prepare_install(&tmp.join("Dress")).unwrap();
         let did = commit_install(&dress, &[0, 1], dress.meta.clone(), InstallTarget::New, None).unwrap();
-        assert!(!load_one(&did).unwrap().options_look_like_parts());
+        let d = load_one(&did).unwrap();
+        assert!(!d.meta.parts && d.contents.data.len() == 2);
 
-        let new_ids = m.split_options().unwrap();
-        assert_eq!(new_ids.len(), 1);
-        let other = load_one(&new_ids[0]).unwrap();
-        let mut split: Vec<(String, Vec<u32>)> =
-            [&m, &other].iter().map(|x| (x.meta.name.clone(), x.contents.data.keys().map(|k| k.0).collect())).collect();
-        split.sort();
-        assert_eq!(split, [("Collection (Gear)".to_string(), vec![1, 2]), ("Collection (Tunic)".to_string(), vec![3, 4])]);
-        for id in [id, did, new_ids[0].clone()] {
+        // Parts installed one file at a time, first as variants, get flagged; switching fixes it.
+        let one = prepare_install(&tmp.join("Collection/Gear")).unwrap();
+        let oid = commit_install(&one, &[0], one.meta.clone(), InstallTarget::New, Some(1)).unwrap();
+        let two = prepare_install(&tmp.join("Collection/Tunic")).unwrap();
+        commit_install(&two, &[0], two.meta.clone(), InstallTarget::AddOption { id: oid.clone(), part: false }, Some(2)).unwrap();
+        let mut o = load_one(&oid).unwrap();
+        assert!(o.options_look_like_parts());
+        o.set_parts_mode(true).unwrap();
+        assert_eq!(ktids(&o), [1, 2, 3, 4]);
+        // Adding as a part turns parts on by itself.
+        let three = prepare_install(&tmp.join("Collection/Tunic")).unwrap();
+        let pid = commit_install(&one, &[0], one.meta.clone(), InstallTarget::New, Some(1)).unwrap();
+        commit_install(&three, &[0], three.meta.clone(), InstallTarget::AddOption { id: pid.clone(), part: true }, Some(2)).unwrap();
+        assert_eq!(ktids(&load_one(&pid).unwrap()), [1, 2, 3, 4]);
+        for id in [id, did, oid, pid] {
             remove_mod(&load_one(&id).unwrap()).unwrap();
         }
         std::fs::remove_dir_all(tmp).unwrap();
@@ -829,7 +904,7 @@ mod tests {
         let a = prepare_install(&src("720p", "0x00000001.file")).unwrap();
         let id = commit_install(&a, &[0], a.meta.clone(), InstallTarget::New, None).unwrap();
         let b = prepare_install(&src("1080p", "0x00000002.file")).unwrap();
-        let id2 = commit_install(&b, &[0], b.meta.clone(), InstallTarget::AddOption { id: id.clone() }, Some(42)).unwrap();
+        let id2 = commit_install(&b, &[0], b.meta.clone(), InstallTarget::AddOption { id: id.clone(), part: false }, Some(42)).unwrap();
         assert_eq!(id, id2);
 
         let mut m = load_one(&id).unwrap();
