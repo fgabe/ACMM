@@ -2,7 +2,7 @@
 //! not work in-game.
 
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::exefs::Pchtxt;
 use super::index::GameIndex;
@@ -26,6 +26,28 @@ pub struct Issue {
     pub mod_name: Option<String>,
     pub title: String,
     pub detail: String,
+    /// What the user can do about it, best first.
+    pub fixes: Vec<Fix>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Fix {
+    /// Turn the mod off in the current profile.
+    DisableMod,
+    Uninstall,
+    OpenSettings,
+    /// Open the mod's GameBanana page in the browser view.
+    GameBanana { gb_id: u64 },
+    /// Import these emulator mod folders into ACMM, then move them out of the emulator's way.
+    ImportAndDisable { dir: PathBuf, folders: Vec<String> },
+}
+
+impl Issue {
+    fn fix(mut self, f: Fix) -> Self {
+        self.fixes.push(f);
+        self
+    }
 }
 
 pub struct CheckInput<'a> {
@@ -44,6 +66,16 @@ fn issue(severity: Severity, m: Option<&InstalledMod>, title: impl Into<String>,
         mod_name: m.map(|m| m.meta.name.clone()),
         title: title.into(),
         detail: detail.into(),
+        fixes: Vec::new(),
+    }
+}
+
+/// "Disable" plus, for GameBanana mods, a link to look for a newer version.
+fn version_fixes(i: Issue, m: &InstalledMod) -> Issue {
+    let i = i.fix(Fix::DisableMod);
+    match &m.meta.gamebanana {
+        Some(g) => i.fix(Fix::GameBanana { gb_id: g.mod_id }),
+        None => i,
     }
 }
 
@@ -59,10 +91,10 @@ pub fn check(input: &CheckInput) -> Vec<Issue> {
 
 fn setup(input: &CheckInput, out: &mut Vec<Issue>) {
     if input.index.is_none() {
-        out.push(issue(Severity::Error, None, "Game files not ready", "Set your game files in Settings (or wait for them to finish loading)."));
+        out.push(issue(Severity::Error, None, "Game files not ready", "Set your game files in Settings (or wait for them to finish loading).").fix(Fix::OpenSettings));
     }
     let Some(output) = input.output else {
-        out.push(issue(Severity::Error, None, "No output folder", "Choose where the merged mod goes in Settings → Output."));
+        out.push(issue(Severity::Error, None, "No output folder", "Choose where the merged mod goes in Settings → Output.").fix(Fix::OpenSettings));
         return;
     };
     // Other mods in the same emulator mod folder load alongside the merged one.
@@ -78,18 +110,19 @@ fn setup(input: &CheckInput, out: &mut Vec<Issue>) {
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect();
             if !others.is_empty() {
+                let fix = Fix::ImportAndDisable { dir: parent.to_path_buf(), folders: others.clone() };
                 out.push(issue(
                     Severity::Warning,
                     None,
                     format!("{} other mod folder{} in your emulator", others.len(), if others.len() == 1 { "" } else { "s" }),
                     format!(
-                        "{} {} loaded by the emulator next to the merged mod and can override it. Import {} into the app (File → Import mods from a folder), then disable or move {} in the emulator.",
+                        "{} {} loaded by the emulator next to the merged mod and can override it. Import & disable copies {} into ACMM and moves the folder{} out of the emulator's mod folder (nothing is deleted).",
                         others.join(", "),
                         if others.len() == 1 { "is" } else { "are" },
                         if others.len() == 1 { "it" } else { "them" },
-                        if others.len() == 1 { "it" } else { "them" },
+                        if others.len() == 1 { "" } else { "s" },
                     ),
-                ));
+                ).fix(fix));
             }
         }
     }
@@ -110,18 +143,29 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
     }
 
     if c.data.is_empty() && c.rdbs.is_empty() && c.files.is_empty() {
-        out.push(issue(Severity::Error, Some(m), "Nothing to merge", "This mod has no romfs, exefs or cheats files. It may have been installed from the wrong folder."));
+        out.push(
+            issue(Severity::Error, Some(m), "Nothing to merge", "This mod has no romfs, exefs or cheats files. It may have been installed from the wrong folder; reinstall it from the right one.")
+                .fix(Fix::Uninstall)
+                .fix(Fix::DisableMod),
+        );
         return;
     }
 
     if let Some(idx) = input.index {
         let unknown: Vec<String> = c.data.keys().filter(|k| !idx.contains(**k)).map(|k| k.to_string()).collect();
         if !unknown.is_empty() {
-            out.push(issue(
-                Severity::Warning,
-                Some(m),
-                format!("{} asset{} not in your game version", unknown.len(), if unknown.len() == 1 { "" } else { "s" }),
-                format!("They will be skipped: {}{}. The mod was probably made for another version of the game.", unknown.iter().take(6).cloned().collect::<Vec<_>>().join(", "), if unknown.len() > 6 { ", …" } else { "" }),
+            out.push(version_fixes(
+                issue(
+                    Severity::Warning,
+                    Some(m),
+                    format!("{} asset{} not in your game version", unknown.len(), if unknown.len() == 1 { "" } else { "s" }),
+                    format!(
+                        "They will be skipped: {}{}. The mod was probably made for another version of the game; a newer version of the mod may fix it.",
+                        unknown.iter().take(6).cloned().collect::<Vec<_>>().join(", "),
+                        if unknown.len() > 6 { ", …" } else { "" }
+                    ),
+                ),
+                m,
             ));
         }
         if let Some(game) = input.game {
@@ -130,12 +174,16 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
             missing.dedup();
             if !missing.is_empty() {
                 let packs = missing.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-                out.push(issue(
-                    Severity::Warning,
-                    Some(m),
-                    format!("Needs DLC pack {packs}"),
-                    format!("Some of its assets come from DLC pack {packs}, which isn't in your game files. Those changes only show up if the DLC is installed in your emulator."),
-                ));
+                out.push(
+                    issue(
+                        Severity::Warning,
+                        Some(m),
+                        format!("Needs DLC pack {packs}"),
+                        format!("Some of its assets come from DLC pack {packs}, which isn't in your game files. Those changes only show up if the DLC is installed in your emulator. If you own it, add its file in Settings."),
+                    )
+                    .fix(Fix::OpenSettings)
+                    .fix(Fix::DisableMod),
+                );
             }
         }
         for name in c.rdbs.keys() {
@@ -150,7 +198,10 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
             && let Some(pos) = name.to_ascii_lowercase().find(".rdb.bin") {
                 let rdb = &name[..pos + 4];
                 if !c.rdbs.keys().any(|r| r.eq_ignore_ascii_case(rdb)) {
-                    out.push(issue(Severity::Error, Some(m), format!("{name} without {rdb}"), "Packed game data can only be used together with its RDB file. It will be skipped."));
+                    out.push(
+                        issue(Severity::Error, Some(m), format!("{name} without {rdb}"), "Packed game data can only be used together with its RDB file, which this mod doesn't include. It will be skipped.")
+                            .fix(Fix::DisableMod),
+                    );
                 }
             }
     }
@@ -165,11 +216,14 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
         }
         // A mod may also patch other modules; it's only a problem if none target the game's executable.
         if !builds.is_empty() && !builds.iter().any(|b| build.to_ascii_uppercase().starts_with(b.as_str()) || b.starts_with(&build.to_ascii_uppercase())) {
-            out.push(issue(
-                Severity::Warning,
-                Some(m),
-                "Patches are for another game version",
-                format!("Its executable patches target build {}…, your game is build {}…. They won't apply.", &builds[0][..builds[0].len().min(16)], &build[..build.len().min(16)]),
+            out.push(version_fixes(
+                issue(
+                    Severity::Warning,
+                    Some(m),
+                    "Patches are for another game version",
+                    format!("Its executable patches target build {}…, your game is build {}…. They won't apply.", &builds[0][..builds[0].len().min(16)], &build[..build.len().min(16)]),
+                ),
+                m,
             ));
         }
     }

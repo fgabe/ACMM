@@ -864,6 +864,39 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
     })
 }
 
+/// Import emulator mod folders into ACMM (unless already imported) and move them out of
+/// the emulator's way.
+#[tauri::command]
+pub async fn import_and_disable(app: AppHandle, dir: PathBuf, folders: Vec<String>) -> CmdResult<String> {
+    let already: Vec<String> = app.state::<AppState>().lock().library.iter().map(|m| m.meta.source.clone()).collect();
+    let app2 = app.clone();
+    let moved_to = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<PathBuf> {
+        for f in &folders {
+            let p = dir.join(f);
+            if already.iter().any(|s| s == &p.display().to_string()) {
+                continue;
+            }
+            match mods::prepare_install(&p).and_then(|prep| mods::commit_install(&prep, &[0], prep.meta.clone(), InstallTarget::New, None)) {
+                Ok(_) => log(&app2, Level::Success, format!("Imported {f}")),
+                Err(e) => log(&app2, Level::Warn, format!("Couldn't import {f} ({e:#}); moving it anyway")),
+            }
+        }
+        mods::disable_emulator_mods(&dir, &folders)
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e| format!("{e:#}"))?;
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.lock();
+        s.reload_library();
+        s.save()?;
+    }
+    log(&app, Level::Info, format!("Moved the emulator's own mod folders to {}", moved_to.display()));
+    changed(&app);
+    Ok(moved_to.display().to_string())
+}
+
 // ---------- extracting game assets ----------
 
 #[derive(Serialize)]

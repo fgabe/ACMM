@@ -54,6 +54,7 @@ fn main() {
             commands::get_conflicts,
             commands::extract_assets,
             commands::check_mods,
+            commands::import_and_disable,
             commands::mod_asset_ids,
             commands::update_settings,
             commands::set_romfs,

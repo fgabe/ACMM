@@ -53,6 +53,7 @@ class Store {
     const hash = location.hash.slice(1) as View;
     if (['mods', 'browse', 'performance', 'settings'].includes(hash)) this.view = hash;
     if (!this.snap?.settings.romfs) this.view = 'settings';
+    if (hash === ('check' as View)) setTimeout(() => this.runCheck(), 1500);
     this.selectedId = this.mods[0]?.id ?? null;
 
     await listen('state-changed', () => this.refresh());

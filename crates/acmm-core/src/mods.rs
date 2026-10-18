@@ -161,6 +161,29 @@ pub fn load_library() -> Vec<InstalledMod> {
     mods
 }
 
+/// Move mod folders out of an emulator's per-game mod folder so the emulator stops
+/// loading them. They go to a sibling `ACMM-disabled-<folder>` folder, which emulators
+/// don't scan. Returns where they went.
+pub fn disable_emulator_mods(title_dir: &Path, folders: &[String]) -> Result<PathBuf> {
+    let parent = title_dir.parent().context("emulator mod folder has no parent")?;
+    let name = title_dir.file_name().context("bad emulator mod folder")?.to_string_lossy();
+    let dest = parent.join(format!("ACMM-disabled-{name}"));
+    std::fs::create_dir_all(&dest)?;
+    for f in folders {
+        ensure!(!f.contains(['/', '\\']) && f != ".." && !f.is_empty(), "invalid folder name {f}");
+        let src = title_dir.join(f);
+        ensure!(src.is_dir(), "{} no longer exists", src.display());
+        let mut target = dest.join(f);
+        let mut n = 2;
+        while target.exists() {
+            target = dest.join(format!("{f} ({n})"));
+            n += 1;
+        }
+        std::fs::rename(&src, &target).with_context(|| format!("moving {}", src.display()))?;
+    }
+    Ok(dest)
+}
+
 pub fn remove_mod(m: &InstalledMod) -> Result<()> {
     let root = mods_dir();
     ensure!(m.dir.starts_with(&root) && m.dir != root, "refusing to delete {}", m.dir.display());
@@ -634,6 +657,21 @@ mod tests {
         m.remove_option(0).unwrap();
         assert_eq!(m.meta.options.len(), 1);
         assert!(m.remove_option(0).is_err(), "the last option can't be removed");
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn disables_emulator_mods_without_deleting() {
+        let tmp = std::env::temp_dir().join(format!("acmm-emu-{}", unique_suffix()));
+        let title = tmp.join("load").join("01002B00111A2000");
+        std::fs::create_dir_all(title.join("Old Mod/romfs")).unwrap();
+        std::fs::write(title.join("Old Mod/romfs/x"), b"x").unwrap();
+        std::fs::create_dir_all(title.join("ACMM/romfs")).unwrap();
+        let dest = disable_emulator_mods(&title, &["Old Mod".to_string()]).unwrap();
+        assert_eq!(dest, tmp.join("load").join("ACMM-disabled-01002B00111A2000"));
+        assert!(dest.join("Old Mod/romfs/x").is_file(), "moved, not deleted");
+        assert!(!title.join("Old Mod").exists() && title.join("ACMM").exists(), "only the named folder moves");
+        assert!(disable_emulator_mods(&title, &["../evil".to_string()]).is_err());
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
