@@ -5,8 +5,9 @@
 
 use super::mods::ModContents;
 
-pub const CATEGORIES: [&str; 10] = [
+pub const CATEGORIES: [&str; 11] = [
     "Performance",
+    "Graphics",
     "Quality of life",
     "Gameplay",
     "Costumes",
@@ -18,13 +19,14 @@ pub const CATEGORIES: [&str; 10] = [
     "Other",
 ];
 
-const KEYWORDS: [(&str, &[&str]); 9] = [
+const KEYWORDS: [(&str, &[&str]); 10] = [
+    ("Performance", &["fps", "60fps", "30fps", "framerate", "frame rate", "performance", "optimization", "optimisation", "stutter", "lag"]),
     (
-        "Performance",
+        "Graphics",
         &[
-            "fps", "60fps", "30fps", "framerate", "frame rate", "resolution", "720p", "900p", "1080p", "1440p", "2160p", "4k",
-            "1280x720", "1920x1080", "2560x1440", "3840x2160", "ultrawide", "21:9", "aspect ratio", "fxaa", "lod", "lodbias",
-            "gfx", "graphics", "performance", "draw distance", "optimization", "optimisation",
+            "resolution", "720p", "900p", "1080p", "1440p", "2160p", "4k", "1280x720", "1920x1080", "2560x1440", "3840x2160",
+            "ultrawide", "21:9", "aspect ratio", "fxaa", "anti aliasing", "antialiasing", "lod", "lodbias", "gfx", "graphics",
+            "draw distance", "shadows", "reshade", "bloom", "depth of field",
         ],
     ),
     ("Quality of life", &["no intro", "intro", "intros", "skip", "skips", "logo", "logos", "quality of life", "qol", "faster loading"]),
@@ -108,8 +110,8 @@ mod tests {
         // (name, start of the GameBanana description, expected)
         let cases = [
             ("FPS Mods V2 (Updated 05/29/25)", "60FPS v1.3.0 v2 Adjusted the FPS mod, gameplay runs at 60FPS", "Performance"),
-            ("Resolution and GFX mods", "1280x720 1920x1080 2560x1440 Improved Quality Disable FXAA", "Performance"),
-            ("21:9 Ultrawide Mod", "21:9 Aspect Ratio optimized for 3440x1440. Adjusted HUD/UI mess with minimap position", "Performance"),
+            ("Resolution and GFX mods", "1280x720 1920x1080 2560x1440 Improved Quality Disable FXAA", "Graphics"),
+            ("21:9 Ultrawide Mod", "21:9 Aspect Ratio optimized for 3440x1440. Adjusted HUD/UI mess with minimap position", "Graphics"),
             ("Save editing and weapon swap", "Save editing + weapons swap New game + mode with a cheat engine sheet", "Gameplay"),
             ("Dark Link New Game+ : 1.3.0", "Save editing with all character Level 1 + Weapons swap New game + mode with a cheat engine sheet", "Gameplay"),
             ("ABSOLUTELY No Intro", "This mod ABSOLUTELY skips the intro logo.", "Quality of life"),

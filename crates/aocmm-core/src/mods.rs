@@ -144,8 +144,11 @@ pub fn load_library() -> Vec<InstalledMod> {
         let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
         let contents = scan_mod(&content_root(&dir, &meta));
         let mut m = InstalledMod { id, dir, meta, contents };
-        if m.meta.category.is_empty() {
-            m.meta.category = super::category::guess(&m.meta.name, &m.meta.description, Some(&m.contents));
+        // Fill in a missing category. Resolution/graphics mods guessed as "Performance"
+        // before the Graphics category existed move over too.
+        let guess = super::category::guess(&m.meta.name, &m.meta.description, Some(&m.contents));
+        if m.meta.category.is_empty() || (m.meta.category == "Performance" && guess == "Graphics") {
+            m.meta.category = guess;
             let _ = m.save_meta();
         }
         mods.push(m);
