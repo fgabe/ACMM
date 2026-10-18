@@ -86,7 +86,7 @@ mod imp {
         }
         std::fs::create_dir_all(path.parent().unwrap_or(&data))?;
         let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=ACMM\nGenericName=Mod manager\nComment=Age of Calamity Mod Manager\nExec={}\nIcon=acmm\nTerminal=false\nCategories=Game;Utility;\nKeywords=mods;age of calamity;hyrule warriors;zelda;\nStartupWMClass=acmm\n",
+            "[Desktop Entry]\nType=Application\nName=ACMM\nGenericName=Mod manager\nComment=Age of Calamity Mod Manager\nExec={}\nIcon=acmm\nTerminal=false\nCategories=Game;\nKeywords=mods;age of calamity;hyrule warriors;zelda;\nStartupWMClass=acmm\n",
             quote(&this_program()?)
         );
         std::fs::write(&path, entry)?;
