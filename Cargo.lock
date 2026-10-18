@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acmm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "acmm-core",
  "anyhow",
@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "acmm-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes",
  "anyhow",
