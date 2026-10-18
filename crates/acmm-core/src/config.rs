@@ -70,7 +70,7 @@ impl Default for Settings {
             romfs: None,
             output_dir: None,
             output_subfolder: true,
-            merged_name: "000_ACMM_MERGED_MODS".into(),
+            merged_name: "ACMM".into(),
             current_profile: DEFAULT_PROFILE.into(),
             dark_mode: true,
             accent: "malice".into(),

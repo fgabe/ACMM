@@ -46,7 +46,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 3. Under **Output**, click your emulator (or pick a folder / SD card).
 4. Install mods, order them, then click **Apply**.
 5. Disable or remove the individual mods in your emulator's own mod list, so only the merged mod
-   (`000_ACMM_MERGED_MODS` by default) is active.
+   (`ACMM` by default) is active.
 
 Run **Apply** again whenever you change mods or their order.
 
