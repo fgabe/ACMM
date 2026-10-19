@@ -137,4 +137,7 @@ attaches them to a release when a `v*` tag is pushed.
 - [SolidLink95](https://github.com/SolidLink95/rdb_tool) for the original Age of Calamity mods merger, and for the
   [AoC datamining](https://github.com/SolidLink95/Age_of_Calamity_Datamining) work
 - [Raytwo](https://github.com/Raytwo/rdb_tool) for rdb_tool, the RDB format and the KTID hash
+- [Fl4sh](https://github.com/Fl4sh9174) for the 60 FPS, resolution and graphics patches the Performance panel is built on
+  ([FPS](https://gamebanana.com/mods/505372), [resolution and graphics](https://gamebanana.com/mods/505375),
+  [21:9](https://gamebanana.com/mods/505373)); the panel downloads them from GameBanana rather than shipping them
 - TKMM / UKMM for the interface ideas
