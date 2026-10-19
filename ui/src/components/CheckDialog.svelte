@@ -32,6 +32,8 @@
         return i.mod_id ? 'Add game files…' : 'Open Settings';
       case 'game_banana':
         return 'Check for an update';
+      case 'open_performance':
+        return 'Open Performance';
       case 'import_and_disable':
         return 'Import & disable';
       case 'use_as_parts':
@@ -59,6 +61,10 @@
         case 'open_settings':
           close();
           store.view = 'settings';
+          return;
+        case 'open_performance':
+          close();
+          store.view = 'performance';
           return;
         case 'game_banana':
           close();

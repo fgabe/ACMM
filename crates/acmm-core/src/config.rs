@@ -62,6 +62,8 @@ pub struct Settings {
     pub game_source: Option<super::nx::GameSource>,
     /// Performance settings at the last successful Apply.
     pub applied_perf: Option<super::perf::PerfSettings>,
+    /// The screen's height in pixels, reported by the window; picks the emulator scale.
+    pub screen_height: Option<u32>,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             perf: Default::default(),
             game_source: None,
             applied_perf: None,
+            screen_height: None,
         }
     }
 }

@@ -1,32 +1,57 @@
 <script lang="ts">
-  import { api, PERF_BUILD, PERF_SOURCE_MODS, type PerfSettings } from '../lib/api';
+  import { api, PERF_BUILD, PERF_SOURCE_MODS, type EmulatorInfo, type PerfSettings, type Tier } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
   import { store } from '../lib/store.svelte';
 
-  type Preset = { id: string; label: string; note: string; values?: Omit<PerfSettings, 'enabled' | 'preset'> };
+  // Low / Mid / High also set the emulator's settings for this game on Apply (Eden for now).
+  // The game draws its menus at 1080p, so sharpness above that comes from the emulator's
+  // scale (High follows the screen) rather than a bigger 3D-only patch.
+  type Preset = { id: string; tier?: Tier; label: string; note: string; values?: Omit<PerfSettings, 'enabled' | 'preset'> };
   const PRESETS: Preset[] = [
     {
       id: 'handheld',
-      label: 'Handheld / Steam Deck',
-      note: '30 FPS, 720p, lighter effects',
-      values: { fps60: false, dynamic_fps: true, resolution: [1280, 720], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: true, no_bloom: false, no_motion_blur: true, far_draw: false },
+      tier: 'low',
+      label: 'Low',
+      note: '30 FPS, game resolution, lighter effects',
+      values: { fps60: false, dynamic_fps: true, resolution: null, wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: true, no_bloom: false, no_motion_blur: true, far_draw: false },
     },
     {
       id: 'balanced',
-      label: 'Balanced',
-      note: '60 FPS, 1080p, sharper image',
+      tier: 'mid',
+      label: 'Mid',
+      note: '60 FPS, 1080p, emulator at 1×',
       values: { fps60: true, dynamic_fps: true, resolution: [1920, 1080], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: false, no_bloom: false, no_motion_blur: false, far_draw: false },
     },
     {
       id: 'high',
-      label: 'High-end PC',
-      note: '60 FPS, 1440p, longer draw distance',
-      values: { fps60: true, dynamic_fps: true, resolution: [2560, 1440], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: false, no_bloom: false, no_motion_blur: false, far_draw: true },
+      tier: 'high',
+      label: 'High',
+      note: '60 FPS, 1080p, emulator scaled to your screen',
+      values: { fps60: true, dynamic_fps: true, resolution: [1920, 1080], wide_hud: false, fxaa_off: true, sharper_textures: true, no_depth_of_field: false, no_bloom: false, no_motion_blur: false, far_draw: false },
     },
-    { id: 'custom', label: 'Custom', note: 'Your own settings' },
+    { id: 'custom', label: 'Custom', note: 'Your own settings; the emulator is left alone' },
   ];
+
+  let emu = $state<EmulatorInfo | null>(null);
+  $effect(() => {
+    void store.snap;
+    api.emulatorInfo().then((i) => (emu = i)).catch(() => (emu = null));
+  });
+  const hwLine = $derived(
+    emu
+      ? [emu.hardware.gpu, emu.hardware.vram_mb ? `${Math.round(emu.hardware.vram_mb / 1024)} GB` : null, `${emu.hardware.threads} threads`, `${Math.round(emu.hardware.ram_mb / 1024)} GB RAM`]
+          .filter(Boolean)
+          .join(' · ')
+      : '',
+  );
+
+  async function restoreEmulator() {
+    if (emu && (await store.confirm(`Restore ${emu.name}'s settings?`, `Puts ${emu.name}'s settings for Age of Calamity back the way they were before ACMM changed them.`, 'Restore'))) {
+      await store.run(() => api.restoreEmulator(), `${emu.name}'s settings restored`);
+    }
+  }
   const RESOLUTIONS: [string, [number, number] | null][] = [
     ['Game default', null],
     ['720p', [1280, 720]],
@@ -147,12 +172,14 @@
       <div class="eyebrow">Presets</div>
       {#each PRESETS as p (p.id)}
         <button class="preset" class:on={perf.preset === p.id} aria-pressed={perf.preset === p.id} disabled={!perf.enabled} onclick={() => applyPreset(p)}>
-          <span class="p-label">{p.label}</span>
+          <span class="p-label">{p.label}{#if p.tier && emu?.writable && emu.recommended === p.tier}<span class="rec">Recommended</span>{/if}</span>
           <span class="muted small">{p.note}</span>
         </button>
       {/each}
       <div class="spacer"></div>
-      <p class="muted small">Presets are starting points; they'll be tuned from real measurements.</p>
+      {#if emu?.writable}
+        <p class="muted small">Recommended from your PC: {hwLine}.</p>
+      {/if}
     </section>
 
     <section class="settings" aria-label="Settings">
@@ -220,7 +247,29 @@
       {:else}
         <p class="soft small">One combined patch file in the merged mod's <span class="mono">exefs</span> folder, merged with any other executable patches from your mods. Yuzu forks and Ryujinx read it directly.</p>
       {/if}
-      <div class="notice"><strong>Emulator tip:</strong> keep the emulator's resolution scale at 1× when this sets the resolution, otherwise both multiply.</div>
+      {#if emu}
+        <div class="emu">
+          <div class="eyebrow">{emu.name} · this game's settings</div>
+          {#if !emu.writable}
+            <p class="soft small">ACMM can only change Eden's settings for now. Keep {emu.name}'s resolution scale at 1× while this panel sets a resolution, otherwise both multiply.</p>
+          {:else if perf.enabled && emu.tier}
+            {#if emu.changes.length}
+              <p class="soft small">Apply also sets, for Age of Calamity only:</p>
+              <ul class="changes">
+                {#each emu.changes as c (c.label)}<li><span>{c.label}</span><span class="mono">{c.from ?? 'default'} → {c.to}</span></li>{/each}
+              </ul>
+            {:else}
+              <p class="ok-line small"><Icon name="check" size={14} stroke={2.4} />Already set for this preset.</p>
+            {/if}
+          {:else}
+            <p class="soft small">Custom leaves {emu.name}'s settings alone.</p>
+            {#each emu.warnings as w, i (i)}<div class="notice warn">{w}</div>{/each}
+          {/if}
+          {#if emu.has_backup}
+            <button class="btn" onclick={restoreEmulator}>Restore {emu.name}'s settings</button>
+          {/if}
+        </div>
+      {/if}
       {#if known.length}
         <div class="known">
           <div class="eyebrow">Known issues with these settings</div>
@@ -471,6 +520,49 @@
     width: 16px;
     height: 16px;
     flex-shrink: 0;
+  }
+  .rec {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .emu {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .emu p {
+    margin: 0;
+  }
+  .emu .btn {
+    align-self: flex-start;
+  }
+  .changes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 12.5px;
+  }
+  .changes li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    line-height: 1.7;
+  }
+  .ok-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--ok);
   }
   .known ul {
     margin: 4px 0 0;

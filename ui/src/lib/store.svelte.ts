@@ -84,6 +84,9 @@ class Store {
     if (hash === ('check' as View)) setTimeout(() => this.runCheck(), 1500);
     if (hash === ('about' as View)) this.aboutOpen = true;
     this.selectedId = this.mods[0]?.id ?? null;
+    // The screen size picks how much the emulator scales the game (Performance presets).
+    const screenHeight = Math.round(window.screen.height * window.devicePixelRatio);
+    if (screenHeight > 0 && this.snap?.settings.screen_height !== screenHeight) api.updateSettings({ screen_height: screenHeight }).catch(() => {});
 
     await listen('state-changed', () => this.refresh());
     await listen<LogLine>('log', (e) => {

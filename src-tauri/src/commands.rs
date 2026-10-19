@@ -1038,7 +1038,7 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
     let s = state.lock();
     let mods = s.enabled_mods();
     let output = s.settings.merged_output();
-    acmm_core::check::check(&acmm_core::check::CheckInput {
+    let mut issues = acmm_core::check::check(&acmm_core::check::CheckInput {
         index: s.index.as_ref(),
         game: s.settings.game_source.as_ref(),
         romfs: s.settings.romfs.as_deref(),
@@ -1046,7 +1046,21 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
         output: output.as_deref(),
         perf_on: s.settings.perf.enabled,
         perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60,
-    })
+    });
+    // Emulator settings that a Low/Mid/High preset would fix on Apply don't need a warning.
+    if let Some((e, None)) = emulator_plan(&s.settings) {
+        for w in emu::warnings(&e, &s.settings.perf, s.settings.screen_height) {
+            issues.push(acmm_core::check::Issue {
+                severity: acmm_core::check::Severity::Warning,
+                mod_id: None,
+                mod_name: None,
+                title: format!("{} setting worth changing", e.name),
+                detail: w,
+                fixes: vec![acmm_core::check::Fix::OpenPerformance],
+            });
+        }
+    }
+    issues
 }
 
 /// Import emulator mod folders into ACMM (unless already imported) and move them out of
@@ -1217,6 +1231,7 @@ pub struct SettingsPatch {
     merged_name: Option<String>,
     dark_mode: Option<bool>,
     accent: Option<String>,
+    screen_height: Option<u32>,
 }
 
 #[tauri::command]
@@ -1240,6 +1255,9 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Settin
     }
     if let Some(v) = patch.accent {
         s.settings.accent = v;
+    }
+    if let Some(v) = patch.screen_height {
+        s.settings.screen_height = Some(v);
     }
     s.save()?;
     drop(s);
@@ -1479,6 +1497,10 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                         let mut s = state.lock();
                         s.merging = false;
                         if result.is_ok() {
+                            if let Some(line) = tune_emulator(&s.settings) {
+                                let line = s.push_log(line.0, line.1);
+                                let _ = app.emit("log", line);
+                            }
                             let options = s.library.iter().map(|m| (m.id.clone(), m.meta.selection())).collect();
                             s.profiles.applied_selection.insert(profile.clone(), options);
                             s.profiles.applied.insert(profile.clone(), order.clone());
@@ -1548,4 +1570,103 @@ pub fn remove_launcher(app: AppHandle) -> CmdResult<crate::launcher::LauncherSta
     crate::launcher::remove().map_err(|e| format!("{e:#}"))?;
     log(&app, Level::Info, "Removed ACMM from the app menu");
     Ok(crate::launcher::status())
+}
+
+// ---------- emulator settings ----------
+
+use acmm_core::emulator::{self as emu, Hardware, Tier};
+
+/// Hardware doesn't change while the app runs; reading it calls nvidia-smi.
+fn hardware() -> &'static Hardware {
+    static HW: std::sync::OnceLock<Hardware> = std::sync::OnceLock::new();
+    HW.get_or_init(emu::hardware)
+}
+
+/// A tier and the emulator settings it asks for.
+type Profile = (Tier, Vec<emu::Setting>);
+
+/// The emulator the merge goes to and the profile the current preset asks of it.
+fn emulator_plan(settings: &Settings) -> Option<(emu::Emulator, Option<Profile>)> {
+    let e = emu::for_output(&settings.merged_output()?)?;
+    let tier = settings.perf.enabled.then(|| Tier::from_preset(&settings.perf.preset)).flatten();
+    let wanted = tier.filter(|_| e.writable).map(|t| (t, emu::eden_profile(t, &settings.perf, hardware(), settings.screen_height)));
+    Some((e, wanted))
+}
+
+/// After a merge: set the emulator's AoC settings to the preset's profile (Custom leaves them).
+fn tune_emulator(settings: &Settings) -> Option<(Level, String)> {
+    let (e, (tier, wanted)) = match emulator_plan(settings)? {
+        (e, Some(w)) => (e, w),
+        _ => return None,
+    };
+    let changes = emu::changes(&e, &wanted);
+    if changes.is_empty() {
+        return None;
+    }
+    Some(match emu::write(&e, &wanted) {
+        Ok(()) => (
+            Level::Success,
+            format!(
+                "Set {}'s settings for Age of Calamity ({}): {}. Restart the game if it's running.",
+                e.name,
+                tier.label(),
+                changes.iter().map(|(s, _)| format!("{} {}", s.label, s.shown)).collect::<Vec<_>>().join(", ")
+            ),
+        ),
+        Err(err) => (Level::Warn, format!("Couldn't change {}'s settings: {err:#}", e.name)),
+    })
+}
+
+#[derive(Serialize)]
+pub struct EmuChange {
+    label: String,
+    from: Option<String>,
+    to: String,
+}
+
+#[derive(Serialize)]
+pub struct EmulatorInfo {
+    name: String,
+    writable: bool,
+    config: String,
+    hardware: Hardware,
+    recommended: Tier,
+    /// The tier the current preset stands for (None for Custom or the panel off).
+    tier: Option<Tier>,
+    /// What Apply will change in the emulator.
+    changes: Vec<EmuChange>,
+    warnings: Vec<String>,
+    has_backup: bool,
+}
+
+#[tauri::command]
+pub fn emulator_info(state: State<'_, AppState>) -> Option<EmulatorInfo> {
+    let s = state.lock();
+    let (e, wanted) = emulator_plan(&s.settings)?;
+    let changes = wanted
+        .as_ref()
+        .map(|(_, w)| emu::changes(&e, w).into_iter().map(|(st, from)| EmuChange { label: st.label.into(), from, to: st.shown }).collect())
+        .unwrap_or_default();
+    Some(EmulatorInfo {
+        warnings: emu::warnings(&e, &s.settings.perf, s.settings.screen_height),
+        config: e.per_game().display().to_string(),
+        has_backup: e.has_backup(),
+        recommended: emu::recommend(hardware()),
+        hardware: hardware().clone(),
+        tier: wanted.map(|(t, _)| t),
+        name: e.name,
+        writable: e.writable,
+        changes,
+    })
+}
+
+#[tauri::command]
+pub fn restore_emulator(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let s = state.lock();
+    let e = s.settings.merged_output().and_then(|o| emu::for_output(&o)).ok_or("no emulator found for the output folder")?;
+    emu::restore(&e).map_err(|e| format!("{e:#}"))?;
+    drop(s);
+    log(&app, Level::Info, format!("Restored {}'s settings for Age of Calamity", e.name));
+    changed(&app);
+    Ok(())
 }

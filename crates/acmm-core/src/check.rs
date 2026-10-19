@@ -37,6 +37,8 @@ pub enum Fix {
     DisableMod,
     Uninstall,
     OpenSettings,
+    /// The Performance panel, where emulator settings are tuned.
+    OpenPerformance,
     /// Open the mod's GameBanana page in the browser view.
     GameBanana { gb_id: u64 },
     /// Import these emulator mod folders into ACMM, then move them out of the emulator's way.

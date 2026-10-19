@@ -11,6 +11,7 @@ export type Settings = {
   perf: PerfSettings;
   applied_perf: PerfSettings | null;
   game_source: GameSource | null;
+  screen_height: number | null;
 };
 
 export type GameSource = { files: string[]; keys: string; version: string | null; build_id: string | null; dlc_packs: number[] };
@@ -129,6 +130,7 @@ export type Fix =
   | { kind: 'disable_mod' }
   | { kind: 'uninstall' }
   | { kind: 'open_settings' }
+  | { kind: 'open_performance' }
   | { kind: 'game_banana'; gb_id: number }
   | { kind: 'import_and_disable'; dir: string; folders: string[] }
   | { kind: 'use_as_parts' };
@@ -150,7 +152,21 @@ export type SettingsPatch = Partial<{
   merged_name: string;
   dark_mode: boolean;
   accent: string;
+  screen_height: number;
 }>;
+
+export type Tier = 'low' | 'mid' | 'high';
+export type EmulatorInfo = {
+  name: string;
+  writable: boolean;
+  config: string;
+  hardware: { gpu: string | null; vram_mb: number | null; ram_mb: number; threads: number };
+  recommended: Tier;
+  tier: Tier | null;
+  changes: { label: string; from: string | null; to: string }[];
+  warnings: string[];
+  has_backup: boolean;
+};
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -191,6 +207,8 @@ export const api = {
   importPreview: (source: string) => invoke<ImportPreview>('import_preview', { source }),
   importProfile: (source: string, name: string, applyPerf: boolean) => invoke<string>('import_profile', { source, name, applyPerf }),
   importAndDisable: (dir: string, folders: string[]) => invoke<string>('import_and_disable', { dir, folders }),
+  emulatorInfo: () => invoke<EmulatorInfo | null>('emulator_info'),
+  restoreEmulator: () => invoke<void>('restore_emulator'),
   launcherStatus: () => invoke<LauncherStatus>('launcher_status'),
   installLauncher: () => invoke<LauncherStatus>('install_launcher'),
   removeLauncher: () => invoke<LauncherStatus>('remove_launcher'),

@@ -65,6 +65,8 @@ fn main() {
             commands::import_and_disable,
             commands::set_part,
             commands::set_parts_mode,
+            commands::emulator_info,
+            commands::restore_emulator,
             commands::launcher_status,
             commands::install_launcher,
             commands::remove_launcher,
