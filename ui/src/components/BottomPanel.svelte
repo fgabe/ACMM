@@ -1,7 +1,8 @@
 <script lang="ts">
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
-  import { store } from '../lib/store.svelte';
+  import { LAYOUT_DEFAULTS, store } from '../lib/store.svelte';
+  import Resizer from './Resizer.svelte';
 
   let logEl: HTMLDivElement | undefined = $state();
   const snap = $derived(store.snap);
@@ -13,7 +14,10 @@
   });
 </script>
 
-<section class="bottom" class:collapsed={!store.bottomOpen} aria-label="Bottom panel">
+{#if store.bottomOpen}
+  <Resizer bind:size={store.layout.bottom} axis="y" reverse min={80} max={() => window.innerHeight * 0.6} initial={LAYOUT_DEFAULTS.bottom} label="Resize the bottom panel" />
+{/if}
+<section class="bottom" class:collapsed={!store.bottomOpen} aria-label="Bottom panel" style:height={store.bottomOpen ? `${store.layout.bottom}px` : null}>
   <div class="tabs" role="tablist">
     {#each [['log', 'Log'], ['install', 'Install'], ['deploy', 'Deploy']] as [id, label] (id)}
       <button

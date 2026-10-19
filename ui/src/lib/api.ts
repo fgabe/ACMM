@@ -91,7 +91,10 @@ export type ModMeta = {
 
 export type ModDetails = { files: string[]; patches: Record<string, number>; unknown: string[]; dir: string };
 export type ExistingMod = { id: string; name: string; options: string[]; same_file: number | null; gb_files: (number | null)[]; takes_parts: boolean };
-export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null; parts: boolean };
+export type InstallPreview = { token: number; source: string; options: string[]; meta: ModMeta; preview: string | null; existing: ExistingMod | null; parts: boolean;
+  /** Set by the app (not the backend): add it as an option of this mod. */
+  option_of?: string;
+};
 export type InstallTarget = { kind: 'new' } | { kind: 'add_option'; id: string; part: boolean } | { kind: 'replace'; id: string; option: number };
 
 export type GbSort = 'MostDownloaded' | 'Newest' | 'LatestUpdated' | 'MostLiked' | 'MostViewed';

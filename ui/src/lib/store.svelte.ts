@@ -11,7 +11,31 @@ function errorText(e: unknown): string {
   return typeof e === 'string' ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
 
+export const LAYOUT_DEFAULTS = { details: 340, bottom: 150 };
+
+/** Panel sizes, remembered in this browser profile (a convenience; defaults if unavailable). */
+function loadLayout(): typeof LAYOUT_DEFAULTS {
+  try {
+    return { ...LAYOUT_DEFAULTS, ...JSON.parse(localStorage.getItem('acmm-layout') ?? '{}') };
+  } catch {
+    return { ...LAYOUT_DEFAULTS };
+  }
+}
+
 class Store {
+  layout = $state(loadLayout());
+  constructor() {
+    $effect.root(() => {
+      $effect(() => {
+        const json = JSON.stringify(this.layout);
+        try {
+          localStorage.setItem('acmm-layout', json);
+        } catch {
+          // Not saved; sizes reset next launch.
+        }
+      });
+    });
+  }
   snap = $state<Snapshot | null>(null);
   log = $state<LogLine[]>([]);
   progress = $state<Progress | null>(null);
@@ -40,7 +64,7 @@ class Store {
   check = $state<{ issues: Issue[]; forApply: boolean } | null>(null);
   /** Asset ids to pre-fill the Extract dialog with. */
   extractPreset = $state<string[]>([]);
-  private queue: string[] = [];
+  private queue: { path: string; optionOf?: string }[] = [];
   private toastId = 0;
 
   get mods() {
@@ -129,8 +153,9 @@ class Store {
     return new Promise((resolve) => (this.promptReq = { title, label, value, confirm, resolve }));
   }
 
-  queueInstall(path: string) {
-    this.queue.push(path);
+  /** Open the install dialog for a file; with `optionOf`, set up to add it as that mod's option. */
+  queueInstall(path: string, optionOf?: string) {
+    this.queue.push({ path, optionOf });
     this.pump();
   }
 
@@ -140,7 +165,8 @@ class Store {
     if (!next) return;
     this.installBusy++;
     try {
-      this.install = await api.prepareInstall(next);
+      const preview = await api.prepareInstall(next.path);
+      this.install = { ...preview, option_of: next.optionOf };
     } catch (e) {
       this.toast('error', errorText(e));
     } finally {

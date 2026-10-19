@@ -16,10 +16,10 @@
     lastToken = install.token;
     chosen = [0];
     const ex = install.existing;
-    targetId = ex?.id ?? store.mods[0]?.id ?? '';
+    targetId = install.option_of ?? ex?.id ?? store.mods[0]?.id ?? '';
     replaceIdx = ex?.same_file ?? 0;
     // Another part of a mod joins it; a part that can't (the mod has variants) goes alone.
-    kind = !ex || (install.parts && !ex.takes_parts) ? 'new' : ex.same_file !== null ? 'replace' : 'add_option';
+    kind = install.option_of ? 'add_option' : !ex || (install.parts && !ex.takes_parts) ? 'new' : ex.same_file !== null ? 'replace' : 'add_option';
   });
 
   const targetMod = $derived(store.mods.find((m) => m.id === targetId));

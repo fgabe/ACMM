@@ -4,7 +4,8 @@
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
-  import { store } from '../lib/store.svelte';
+  import Resizer from '../components/Resizer.svelte';
+  import { LAYOUT_DEFAULTS, store } from '../lib/store.svelte';
 
   let filter = $state('');
   let detailTab = $state<'info' | 'options' | 'files'>('info');
@@ -22,6 +23,19 @@
     store.mods.map((m, i) => ({ m, i })).filter(({ m }) => !filter || m.name.toLowerCase().includes(filter.toLowerCase())),
   );
   const sel = $derived(store.selected);
+  // Options only matter with two or more to pick from (or combine).
+  const tabs = $derived(
+    (
+      [
+        ['info', 'Info'],
+        ['options', 'Options'],
+        ['files', 'Files'],
+      ] as const
+    ).filter(([id]) => id !== 'options' || (sel?.options.length ?? 0) > 1),
+  );
+  $effect(() => {
+    if (detailTab === 'options' && (sel?.options.length ?? 0) < 2) detailTab = 'info';
+  });
 
   // Load details and the preview whenever the selection (or the mod) changes.
   $effect(() => {
@@ -150,9 +164,9 @@
 
   const partsOn = (m: { parts_on: boolean[] }) => m.parts_on.filter(Boolean).length;
 
-  async function addOptionFromFile() {
+  async function addOptionFromFile(id: string) {
     const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
-    if (picked) store.queueInstall(picked);
+    if (picked) store.queueInstall(picked, id);
   }
 
   async function setImage() {
@@ -196,6 +210,9 @@
       {/if}
       <button role="menuitem" onclick={() => menuAction(() => api.getModDetails(m.id).then((d) => act.openFolder(d.dir)))}>Open folder</button>
       <button role="menuitem" disabled={!m.assets} onclick={() => menuAction(() => act.extractOriginals(m.id))}>Extract original assets…</button>
+      {#if m.gb_id == null}
+        <button role="menuitem" onclick={() => menuAction(() => addOptionFromFile(m.id))}>Add option from file…</button>
+      {/if}
       <button role="menuitem" onclick={() => menuAction(() => (store.packageId = m.id))}>Package for sharing…</button>
       <button role="menuitem" class="danger" onclick={() => menuAction(() => act.removeMod(m.id))}>Uninstall<span class="kbd">Del</span></button>
     </div>
@@ -298,12 +315,13 @@
     {/if}
   </section>
 
-  <aside class="details" aria-label="Mod details">
+  <Resizer bind:size={store.layout.details} axis="x" reverse min={260} max={() => window.innerWidth * 0.6} initial={LAYOUT_DEFAULTS.details} label="Resize the details pane" />
+  <aside class="details" aria-label="Mod details" style:flex-basis="{store.layout.details}px">
     {#if !sel}
       <div class="empty"><p>Select a mod to see its details.</p></div>
     {:else}
       <div class="tabs" role="tablist">
-        {#each [['info', 'Info'], ['options', 'Options'], ['files', 'Files']] as [id, label] (id)}
+        {#each tabs as [id, label] (id)}
           <button role="tab" aria-selected={detailTab === id} class:active={detailTab === id} onclick={() => (detailTab = id as typeof detailTab)}>{label}</button>
         {/each}
       </div>
@@ -383,48 +401,39 @@
             {#if sel.description}<p class="desc">{sel.description}</p>{/if}
           {/if}
         {:else if detailTab === 'options'}
-          {#if sel.options.length === 0}
-            <div class="empty small-empty">
-              <p>This mod has no options.</p>
-              <p class="muted">Downloads with several variants (like 720p / 1080p / 1440p) install as options you can switch between here. You can also add a variant from a file.</p>
-            </div>
-          {:else}
-            {#if sel.options.length > 1}
-              <div class="seg" role="radiogroup" aria-label="How the options of {sel.name} work">
-                <button role="radio" aria-checked={!sel.parts} class:on={!sel.parts} onclick={() => setPartsMode(false)}>Pick one</button>
-                <button role="radio" aria-checked={sel.parts} class:on={sel.parts} onclick={() => setPartsMode(true)}>Use together</button>
+          <div class="seg" role="radiogroup" aria-label="How the options of {sel.name} work">
+            <button role="radio" aria-checked={!sel.parts} class:on={!sel.parts} onclick={() => setPartsMode(false)}>Pick one</button>
+            <button role="radio" aria-checked={sel.parts} class:on={sel.parts} onclick={() => setPartsMode(true)}>Use together</button>
+          </div>
+          <p class="muted small-text">
+            {sel.parts
+              ? 'Parts that change different things (like an outfit and a weapon): every ticked part is merged.'
+              : 'Versions of the same thing (like 720p / 1080p): only the selected one is merged.'}
+            Changes mark the profile as changed; Apply to use them.
+          </p>
+          <div class="opt-list" role={sel.parts ? 'group' : 'radiogroup'} aria-label="Options of {sel.name}">
+            {#each sel.options as label, i (i)}
+              {@const on = sel.parts ? sel.parts_on[i] : sel.active_option === i}
+              <div class="opt" class:on>
+                {#if sel.parts}
+                  <button role="checkbox" aria-checked={on} class="opt-pick" disabled={on && partsOn(sel) === 1} title={on && partsOn(sel) === 1 ? 'One part stays on; turn the whole mod off instead' : ''} onclick={() => store.run(() => api.setPart(sel.id, i, !on))}>
+                    <span class="box" aria-hidden="true">{#if on}<Icon name="check" size={12} stroke={3} />{/if}</span>
+                    <span class="truncate">{label}</span>
+                  </button>
+                {:else}
+                  <button role="radio" aria-checked={on} class="opt-pick" onclick={() => store.run(() => api.setOption(sel.id, i))}>
+                    <span class="radio" aria-hidden="true"><span></span></span>
+                    <span class="truncate">{label}</span>
+                  </button>
+                {/if}
+                <button class="btn icon ghost" aria-label="Remove option {label}" title="Remove this option" disabled={sel.options.length < 2} onclick={() => removeOption(i, label)}><Icon name="trash" size={14} /></button>
               </div>
-            {/if}
-            <p class="muted small-text">
-              {sel.parts
-                ? 'Parts that change different things (like an outfit and a weapon): every ticked part is merged.'
-                : 'Versions of the same thing (like 720p / 1080p): only the selected one is merged.'}
-              Changes mark the profile as changed; Apply to use them.
-            </p>
-            <div class="opt-list" role={sel.parts ? 'group' : 'radiogroup'} aria-label="Options of {sel.name}">
-              {#each sel.options as label, i (i)}
-                {@const on = sel.parts ? sel.parts_on[i] : sel.active_option === i}
-                <div class="opt" class:on>
-                  {#if sel.parts}
-                    <button role="checkbox" aria-checked={on} class="opt-pick" disabled={on && partsOn(sel) === 1} title={on && partsOn(sel) === 1 ? 'One part stays on; turn the whole mod off instead' : ''} onclick={() => store.run(() => api.setPart(sel.id, i, !on))}>
-                      <span class="box" aria-hidden="true">{#if on}<Icon name="check" size={12} stroke={3} />{/if}</span>
-                      <span class="truncate">{label}</span>
-                    </button>
-                  {:else}
-                    <button role="radio" aria-checked={on} class="opt-pick" onclick={() => store.run(() => api.setOption(sel.id, i))}>
-                      <span class="radio" aria-hidden="true"><span></span></span>
-                      <span class="truncate">{label}</span>
-                    </button>
-                  {/if}
-                  <button class="btn icon ghost" aria-label="Remove option {label}" title="Remove this option" disabled={sel.options.length < 2} onclick={() => removeOption(i, label)}><Icon name="trash" size={14} /></button>
-                </div>
-              {/each}
-            </div>
-          {/if}
+            {/each}
+          </div>
           {#if isGb}
             <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />{sel.parts ? 'More on GameBanana' : 'Get variants on GameBanana'}</button>
           {:else}
-            <button class="btn" onclick={addOptionFromFile}><Icon name="plus" size={15} />Add option from file…</button>
+            <button class="btn" onclick={() => addOptionFromFile(sel.id)}><Icon name="plus" size={15} />Add option from file…</button>
           {/if}
         {:else}
           {#if !details}
@@ -760,9 +769,6 @@
   .empty .row-btns {
     justify-content: center;
     margin-top: var(--space-2);
-  }
-  .small-empty {
-    padding: var(--space-5) var(--space-2);
   }
   .status-btn {
     padding: 0;
