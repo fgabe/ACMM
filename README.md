@@ -120,9 +120,10 @@ Put an empty `portable.txt` next to the executable to store everything in `acmm-
 ## Building
 
 ```
-npm install          # also installs ui/ dependencies
-npx tauri dev        # run with hot reload
-npx tauri build      # release binary + AppImage/.deb (Linux) or installer (Windows)
+npm install                      # also installs ui/ dependencies
+npx tauri dev                    # run with hot reload
+npx tauri build                  # release binary + AppImage/.deb (Linux) or installer (Windows)
+npx tauri build --no-module      # release binary (No AppImage or installer.)
 ```
 
 Needs Rust 1.85+, Node 20+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
