@@ -122,7 +122,7 @@ Put an empty `portable.txt` next to the executable to store everything in `acmm-
 ```
 npm install                      # also installs ui/ dependencies
 npx tauri dev                    # run with hot reload
-npx tauri build                  # release binary + AppImage/.deb (Linux) or installer (Windows)
+npx tauri build                  # release binary + AppImage/.deb (Linux) / installer (Windows)
 npx tauri build --no-module      # release binary (No AppImage or installer.)
 ```
 
