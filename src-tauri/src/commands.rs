@@ -169,6 +169,7 @@ pub struct Snapshot {
     pending: usize,
     merging: bool,
     index: IndexStatus,
+    recomp: Option<acmm_core::recomp::RebuildStatus>,
     app_dir: PathBuf,
     version: &'static str,
 }
@@ -225,6 +226,12 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         })
         .collect();
     let merged_output = s.settings.merged_output();
+    let recomp = match (s.settings.target_mode, s.settings.recomp_dir.as_deref(), merged_output.as_deref()) {
+        (Some(config::TargetMode::Recomp), Some(root), Some(out)) => {
+            Some(acmm_core::recomp::check_rebuild_status(root, out, &s.settings.merged_name))
+        }
+        _ => None,
+    };
     Snapshot {
         output_has_merge: merged_output.as_ref().is_some_and(|p| merger::is_merged_output(p)),
         merged_output,
@@ -238,7 +245,13 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
             });
             // Turning the panel off is a change; while it's on, any setting change is.
             let applied = s.settings.applied_perf.as_ref();
-            let perf_changed = if s.settings.perf.enabled { applied != Some(&s.settings.perf) } else { applied.is_some_and(|p| p.enabled) };
+            let perf_changed = if s.settings.target_mode == Some(config::TargetMode::Recomp) {
+                false
+            } else if s.settings.perf.enabled {
+                applied != Some(&s.settings.perf)
+            } else {
+                applied.is_some_and(|p| p.enabled)
+            };
             s.profiles.pending(profile) + switched + usize::from(perf_changed)
         },
         merging: s.merging,
@@ -249,6 +262,7 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
             assets: s.index.as_ref().map_or(0, |i| i.ktid_count()),
             error: s.index_error.clone(),
         },
+        recomp,
         app_dir: config::app_dir(),
         version: env!("CARGO_PKG_VERSION"),
     }
@@ -873,6 +887,8 @@ pub fn check_one_mod(state: State<'_, AppState>, id: String) -> CmdResult<Vec<ac
         output: None,
         perf_on: false,
         perf_fps60: false,
+        target_mode: s.settings.target_mode,
+        recomp_dir: s.settings.recomp_dir.as_deref(),
     });
     // Setup problems (like "no output folder") don't matter for packaging.
     Ok(issues.into_iter().filter(|i| i.mod_id.is_some()).collect())
@@ -1044,11 +1060,15 @@ pub fn check_mods(state: State<'_, AppState>) -> Vec<acmm_core::check::Issue> {
         romfs: s.settings.romfs.as_deref(),
         mods: &mods,
         output: output.as_deref(),
-        perf_on: s.settings.perf.enabled,
-        perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60,
+        perf_on: s.settings.perf.enabled && s.settings.target_mode != Some(config::TargetMode::Recomp),
+        perf_fps60: s.settings.perf.enabled && s.settings.perf.fps60 && s.settings.target_mode != Some(config::TargetMode::Recomp),
+        target_mode: s.settings.target_mode,
+        recomp_dir: s.settings.recomp_dir.as_deref(),
     });
     // Emulator settings that a Low/Mid/High preset would fix on Apply don't need a warning.
-    if let Some((e, None)) = emulator_plan(&s.settings) {
+    if s.settings.target_mode != Some(config::TargetMode::Recomp)
+        && let Some((e, None)) = emulator_plan(&s.settings)
+    {
         for w in emu::warnings(&e, &s.settings.perf, s.settings.screen_height) {
             issues.push(acmm_core::check::Issue {
                 severity: acmm_core::check::Severity::Warning,
@@ -1226,6 +1246,8 @@ pub fn get_conflicts(state: State<'_, AppState>) -> Vec<ConflictRow> {
 
 #[derive(Deserialize)]
 pub struct SettingsPatch {
+    target_mode: Option<config::TargetMode>,
+    recomp_dir: Option<Option<PathBuf>>,
     output_dir: Option<Option<PathBuf>>,
     output_subfolder: Option<bool>,
     merged_name: Option<String>,
@@ -1237,11 +1259,53 @@ pub struct SettingsPatch {
 #[tauri::command]
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPatch) -> CmdResult<()> {
     let mut s = state.lock();
+    if let Some(v) = patch.recomp_dir {
+        s.settings.recomp_dir = v;
+    }
+    if let Some(mode) = patch.target_mode
+        && s.settings.target_mode != Some(mode)
+    {
+        // Save the outgoing mode's output before switching.
+        match s.settings.target_mode {
+            Some(config::TargetMode::Recomp) => {
+                s.settings.recomp_output_dir = s.settings.output_dir.clone();
+            }
+            _ => {
+                s.settings.emu_output_dir = s.settings.output_dir.clone();
+                s.settings.emu_output_subfolder = s.settings.output_subfolder;
+            }
+        }
+        s.settings.target_mode = Some(mode);
+        match mode {
+            config::TargetMode::Recomp => {
+                let derived = s
+                    .settings
+                    .recomp_dir
+                    .as_deref()
+                    .and_then(acmm_core::recomp::inspect_recomp)
+                    .map(|i| i.mods_dir);
+                s.settings.output_dir = s.settings.recomp_output_dir.clone().or(derived);
+                s.settings.output_subfolder = true;
+            }
+            config::TargetMode::Emulator => {
+                s.settings.output_dir = s.settings.emu_output_dir.clone();
+                s.settings.output_subfolder = s.settings.emu_output_subfolder;
+            }
+        }
+    }
     if let Some(v) = patch.output_dir {
-        s.settings.output_dir = v;
+        s.settings.output_dir = v.clone();
+        if s.settings.target_mode == Some(config::TargetMode::Recomp) {
+            s.settings.recomp_output_dir = v;
+        } else {
+            s.settings.emu_output_dir = v;
+        }
     }
     if let Some(v) = patch.output_subfolder {
         s.settings.output_subfolder = v;
+        if s.settings.target_mode != Some(config::TargetMode::Recomp) {
+            s.settings.emu_output_subfolder = v;
+        }
     }
     if let Some(v) = patch.merged_name {
         let v = v.trim();
@@ -1413,15 +1477,80 @@ pub fn detect_emulators() -> Vec<Emulator> {
         .collect()
 }
 
-/// Dumped romfs folders in the usual emulator locations.
+/// Dumped romfs folders in the usual emulator and Cataclysm Era locations.
 #[tauri::command]
 pub fn detect_dumps() -> Vec<PathBuf> {
-    let Some(data) = dirs::data_dir() else { return Vec::new() };
-    ["citron", "eden", "yuzu", "suyu", "sudachi", "torzu"]
-        .iter()
-        .map(|emu| data.join(emu).join("dump").join(config::TITLE_ID).join("romfs"))
-        .filter(|p| config::resolve_romfs(p).is_some())
-        .collect()
+    let mut out = Vec::new();
+    if let Some(data) = dirs::data_dir() {
+        for emu in ["citron", "eden", "yuzu", "suyu", "sudachi", "torzu"] {
+            let p = data.join(emu).join("dump").join(config::TITLE_ID).join("romfs");
+            if config::resolve_romfs(&p).is_some() {
+                out.push(p);
+            }
+        }
+    }
+    for r in acmm_core::recomp::detect_recomps() {
+        if let Some(romfs) = r.extracted_romfs
+            && !out.contains(&romfs)
+        {
+            out.push(romfs);
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn detect_recomps() -> Vec<acmm_core::recomp::RecompInstall> {
+    acmm_core::recomp::detect_recomps()
+}
+
+#[tauri::command]
+pub fn set_recomp(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<acmm_core::recomp::RecompInstall> {
+    let info = acmm_core::recomp::inspect_recomp(std::path::Path::new(&path))
+        .ok_or("That folder doesn't look like a Cataclysm Era installation (no aoc executable or aoc.ini found).")?;
+    let mut start_idx = false;
+    {
+        let mut s = state.lock();
+        if s.settings.target_mode != Some(config::TargetMode::Recomp) {
+            s.settings.emu_output_dir = s.settings.output_dir.clone();
+            s.settings.emu_output_subfolder = s.settings.output_subfolder;
+        }
+        s.settings.target_mode = Some(config::TargetMode::Recomp);
+        s.settings.recomp_dir = Some(info.root.clone());
+        s.settings.recomp_output_dir = Some(info.mods_dir.clone());
+        s.settings.output_dir = Some(info.mods_dir.clone());
+        s.settings.output_subfolder = true;
+        if s.settings.romfs.is_none()
+            && let Some(romfs) = &info.extracted_romfs
+        {
+            s.settings.romfs = Some(romfs.clone());
+            s.index = None;
+            start_idx = true;
+        }
+        s.save()?;
+    }
+    if start_idx {
+        start_index(app.clone());
+    }
+    changed(&app);
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn launch_recomp(app: AppHandle, state: State<'_, AppState>, rebuild: bool) -> CmdResult<()> {
+    let root = {
+        let s = state.lock();
+        s.settings.recomp_dir.clone().ok_or("Set your Cataclysm Era folder in Settings first.")?
+    };
+    acmm_core::recomp::launch_recomp(&root, rebuild).map_err(|e| format!("{e:#}"))?;
+    let msg = if rebuild {
+        "Cleared rebuild.skip and launched Cataclysm Era"
+    } else {
+        "Launched Cataclysm Era"
+    };
+    log(&app, Level::Info, msg);
+    changed(&app);
+    Ok(())
 }
 
 // ---------- applying ----------
@@ -1441,7 +1570,7 @@ struct MergeDone {
 
 #[tauri::command]
 pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    let (romfs, output, mods, index, profile, order, perf) = {
+    let (romfs, output, mods, index, profile, order, perf, target_mode) = {
         let mut s = state.lock();
         if s.merging {
             return Err("A merge is already running".into());
@@ -1450,7 +1579,7 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
         let output = s.settings.merged_output().ok_or("Choose where to put the merged mod in Settings first.")?;
         let mods: Vec<InstalledMod> = s.enabled_mods().into_iter().cloned().collect();
         s.merging = true;
-        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone(), s.settings.perf.clone())
+        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone(), s.settings.perf.clone(), s.settings.target_mode)
     };
     changed(&app);
     let perf_applied = perf.clone();
@@ -1463,7 +1592,11 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                 None => GameIndex::load_or_build(&romfs, false, &mut |m| log(&app_log, Level::Info, m)),
             };
             let console = config::atmosphere_root(&output).is_some();
-            let perf_patches = acmm_core::perf::generate(&perf, console, &mut |m| log(&app_log, Level::Info, m));
+            let perf_patches = if target_mode == Some(config::TargetMode::Recomp) {
+                Ok(acmm_core::perf::Generated::default())
+            } else {
+                acmm_core::perf::generate(&perf, console, &mut |m| log(&app_log, Level::Info, m))
+            };
             match (index, perf_patches) {
                 (Ok(index), Ok(perf)) => merger::run(MergeJob { index, output, mods, perf }, tx),
                 (_, Err(e)) => {
@@ -1497,7 +1630,14 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                         let mut s = state.lock();
                         s.merging = false;
                         if result.is_ok() {
-                            if let Some(line) = tune_emulator(&s.settings) {
+                            if s.settings.target_mode == Some(config::TargetMode::Recomp) {
+                                if let Some(root) = &s.settings.recomp_dir
+                                    && let Err(e) = acmm_core::recomp::sync_aoc_ini_mods(root, &s.settings.merged_name)
+                                {
+                                    let line = s.push_log(Level::Warn, format!("Could not update aoc.ini: {e:#}"));
+                                    let _ = app.emit("log", line);
+                                }
+                            } else if let Some(line) = tune_emulator(&s.settings) {
                                 let line = s.push_log(line.0, line.1);
                                 let _ = app.emit("log", line);
                             }
@@ -1505,6 +1645,7 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                             s.profiles.applied_selection.insert(profile.clone(), options);
                             s.profiles.applied.insert(profile.clone(), order.clone());
                             s.settings.applied_perf = Some(perf_applied.clone());
+                            s.settings.applied_output = s.settings.merged_output();
                             let _ = s.settings.save();
                             let _ = s.profiles.save();
                         }

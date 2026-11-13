@@ -752,10 +752,37 @@ fn extract_archive(src: &Path, dest: &Path) -> Result<()> {
         "7z" => {
             sevenz_rust2::decompress_file(src, dest).map_err(|e| anyhow::anyhow!("extracting 7z: {e}"))?;
         }
-        "rar" => bail!("RAR archives aren't supported. Extract it first, then use \"Install from folder\"."),
+        "rar" => extract_rar(src, dest)?,
         _ => bail!("Unsupported file type .{ext}. Use a .zip or .7z archive, or a folder."),
     }
     Ok(())
+}
+
+fn extract_rar(src: &Path, dest: &Path) -> Result<()> {
+    let dest_str = dest.to_string_lossy();
+    let src_str = src.to_string_lossy();
+    let out_flag = format!("-o{dest_str}");
+    let attempts: &[(&str, &[&str])] = &[
+        ("unrar", &["x", "-y", "-idq", &src_str, &dest_str]),
+        ("7z", &["x", "-y", &out_flag, &src_str]),
+        ("7zz", &["x", "-y", &out_flag, &src_str]),
+        ("bsdtar", &["-xf", &src_str, "-C", &dest_str]),
+    ];
+    for (bin, args) in attempts {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.args(*args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        if let Ok(status) = cmd.status()
+            && status.success()
+        {
+            return Ok(());
+        }
+    }
+    bail!("RAR archives require `unrar`, `7z`, or `bsdtar` installed. Or extract it manually and use \"Install from folder\".")
 }
 
 pub fn copy_tree(src: &Path, dest: &Path) -> Result<()> {

@@ -288,6 +288,8 @@ fn check() -> anyhow::Result<()> {
         output: output.as_deref(),
         perf_on: settings.perf.enabled,
         perf_fps60: settings.perf.enabled && settings.perf.fps60,
+        target_mode: settings.target_mode,
+        recomp_dir: settings.recomp_dir.as_deref(),
     });
     if issues.is_empty() {
         println!("No problems found.");

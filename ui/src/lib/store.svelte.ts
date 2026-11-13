@@ -48,7 +48,7 @@ class Store {
   promptReq = $state<PromptRequest | null>(null);
   dragOver = $state(false);
   bottomTab = $state<'log' | 'install' | 'deploy'>('log');
-  bottomOpen = $state(true);
+  bottomOpen = $state(false);
   download = $state<DownloadProgress>(null);
   /** Bumped after installs so views showing GameBanana state refresh. */
   gbVersion = $state(0);
@@ -75,11 +75,16 @@ class Store {
     return this.mods.find((m) => m.id === this.selectedId) ?? null;
   }
 
+  get isRecomp() {
+    return this.snap?.settings.target_mode === 'recomp';
+  }
+
   async init() {
     await this.refresh();
     this.log = await api.getLog();
     const hash = location.hash.slice(1) as View;
     if (['mods', 'browse', 'performance', 'settings'].includes(hash)) this.view = hash;
+    if (this.isRecomp && this.view === 'performance') this.view = 'mods';
     if (!this.snap?.settings.romfs) this.view = 'settings';
     if (hash === ('check' as View)) setTimeout(() => this.runCheck(), 1500);
     if (hash === ('about' as View)) this.aboutOpen = true;
@@ -246,6 +251,10 @@ class Store {
     this.progress = { fraction: 0, message: 'Starting' };
     const ok = await this.run(() => api.apply());
     if (ok === undefined) this.progress = null;
+  }
+
+  async launchRecomp(rebuild: boolean) {
+    await this.run(() => api.launchRecomp(rebuild), rebuild ? 'Rebuild queued — launching Cataclysm Era' : 'Launching Cataclysm Era');
   }
 }
 

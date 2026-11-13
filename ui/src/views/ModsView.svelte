@@ -4,6 +4,7 @@
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
+  import Lightbox from '../components/Lightbox.svelte';
   import Resizer from '../components/Resizer.svelte';
   import { LAYOUT_DEFAULTS, store } from '../lib/store.svelte';
 
@@ -11,6 +12,7 @@
   let detailTab = $state<'info' | 'options' | 'files'>('info');
   let details = $state<ModDetails | null>(null);
   let preview = $state<string | null>(null);
+  let lightboxOpen = $state(false);
   let editing = $state<ModMeta | null>(null);
   let rows: HTMLTableRowElement[] = $state([]);
   let drag = $state<{ id: string; from: number; to: number } | null>(null);
@@ -343,10 +345,10 @@
             </div>
           {:else}
             {#if preview && isGb}
-              <img class="preview" src={preview} alt="Preview for {sel.name}" />
+              <img class="preview" src={preview} alt="Preview for {sel.name}" title="Double-click to enlarge" ondblclick={() => (lightboxOpen = true)} />
             {:else if preview}
-              <button class="preview-btn" onclick={setImage} title="Change image">
-                <img class="preview" src={preview} alt="Preview for {sel.name}" />
+              <button class="preview-btn" onclick={setImage} title="Click to change, double-click to enlarge">
+                <img class="preview" src={preview} alt="Preview for {sel.name}" ondblclick={(e) => { e.stopPropagation(); lightboxOpen = true; }} />
                 <span class="overlay"><Icon name="image" size={16} />Change image</span>
               </button>
             {:else if !isGb}
@@ -464,6 +466,10 @@
   </aside>
 </div>
 
+{#if lightboxOpen && preview && sel}
+  <Lightbox images={[preview]} alt={sel.name} onclose={() => (lightboxOpen = false)} />
+{/if}
+
 <style>
   .toolbar {
     display: flex;
@@ -550,6 +556,9 @@
   }
   tbody tr.selected td {
     background: var(--accent-soft);
+  }
+  tbody tr:nth-child(even) {
+    background: color-mix(in srgb, var(--text) 2%, transparent);
   }
   tbody tr.selected td.c-name {
     box-shadow: inset 2px 0 0 var(--accent);
@@ -685,13 +694,17 @@
     padding: 14px;
   }
   .preview {
+    display: block;
     width: 100%;
-    height: 170px;
-    object-fit: cover;
+    height: auto;
+    max-height: 360px;
+    object-fit: contain;
+    background: var(--console);
     border-radius: var(--radius);
     flex-shrink: 0;
   }
   .preview.placeholder {
+    height: 120px;
     display: flex;
     flex-direction: column;
     align-items: center;

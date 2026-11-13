@@ -42,9 +42,21 @@ pub fn cache_dir() -> PathBuf {
     app_dir().join("cache")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetMode {
+    Recomp,
+    Emulator,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Whether the user is targeting Cataclysm Era (recomp) or an emulator / Switch.
+    /// `None` on first launch so the UI can ask.
+    pub target_mode: Option<TargetMode>,
+    /// Root folder of the Cataclysm Era installation, when `target_mode == Recomp`.
+    pub recomp_dir: Option<PathBuf>,
     /// Folder of the game dump that contains `asset/` (the `romfs` folder).
     pub romfs: Option<PathBuf>,
     /// Where the merged mod is written, e.g. `.../load/01002B00111A2000`.
@@ -52,6 +64,11 @@ pub struct Settings {
     /// Write into `<output_dir>/<merged_name>` (emulators) instead of directly
     /// into `output_dir` (Atmosphere `contents/<title id>` on a real Switch).
     pub output_subfolder: bool,
+    /// Remembered emulator/Switch output folder when switching between modes.
+    pub emu_output_dir: Option<PathBuf>,
+    pub emu_output_subfolder: bool,
+    /// Remembered Cataclysm Era output folder when switching between modes.
+    pub recomp_output_dir: Option<PathBuf>,
     pub merged_name: String,
     pub current_profile: String,
     pub dark_mode: bool,
@@ -62,6 +79,8 @@ pub struct Settings {
     pub game_source: Option<super::nx::GameSource>,
     /// Performance settings at the last successful Apply.
     pub applied_perf: Option<super::perf::PerfSettings>,
+    /// Output folder at the last successful Apply.
+    pub applied_output: Option<PathBuf>,
     /// The screen's height in pixels, reported by the window; picks the emulator scale.
     pub screen_height: Option<u32>,
 }
@@ -69,9 +88,14 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            target_mode: None,
+            recomp_dir: None,
             romfs: None,
             output_dir: None,
             output_subfolder: true,
+            emu_output_dir: None,
+            emu_output_subfolder: true,
+            recomp_output_dir: None,
             merged_name: "ACMM".into(),
             current_profile: DEFAULT_PROFILE.into(),
             dark_mode: true,
@@ -79,6 +103,7 @@ impl Default for Settings {
             perf: Default::default(),
             game_source: None,
             applied_perf: None,
+            applied_output: None,
             screen_height: None,
         }
     }
@@ -94,6 +119,10 @@ impl Settings {
         s.perf.migrate();
         if let Some(p) = &mut s.applied_perf {
             p.migrate();
+        }
+        if s.target_mode != Some(TargetMode::Recomp) && s.emu_output_dir.is_none() && s.output_dir.is_some() {
+            s.emu_output_dir = s.output_dir.clone();
+            s.emu_output_subfolder = s.output_subfolder;
         }
         s
     }
@@ -122,7 +151,11 @@ pub fn atmosphere_root(out: &Path) -> Option<PathBuf> {
 /// Accepts the `romfs` folder, a folder containing it, or the `asset` folder itself.
 /// Only `asset/*.rdb` is needed, so a folder with just those 8 files works too.
 pub fn resolve_romfs(path: &Path) -> Option<PathBuf> {
-    let mut candidates = vec![path.to_path_buf(), path.join("romfs")];
+    let mut candidates = vec![
+        path.to_path_buf(),
+        path.join("romfs"),
+        path.join("extracted").join("romfs"),
+    ];
     if path.join("CharacterEditor.rdb").is_file() {
         candidates.push(path.parent()?.to_path_buf());
     }

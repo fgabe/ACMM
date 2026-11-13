@@ -1,12 +1,13 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, type Emulator, type LauncherStatus } from '../lib/api';
+  import { api, type Emulator, type LauncherStatus, type RecompInstall } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
 
   const TITLE_ID = '01002B00111A2000';
   let emulators = $state<Emulator[]>([]);
+  let recomps = $state<RecompInstall[]>([]);
   let dumps = $state<string[]>([]);
   let mergedName = $state('');
   let hints = $state<{ files: string[]; keys: string[] }>({ files: [], keys: [] });
@@ -21,6 +22,7 @@
 
   $effect(() => {
     api.detectEmulators().then((e) => (emulators = e));
+    api.detectRecomps().then((r) => (recomps = r));
     api.detectDumps().then((d) => (dumps = d));
     api.launcherStatus().then((l) => (launcher = l));
     api.detectGameFiles().then((h) => {
@@ -62,6 +64,11 @@
   async function pickRomfs(path?: string) {
     const dir = path ?? (await open({ title: 'Choose the game romfs folder', directory: true }));
     if (dir) await store.run(() => api.setRomfs(dir), 'Game files set');
+  }
+
+  async function pickRecomp(path?: string) {
+    const dir = path ?? (await open({ title: 'Choose your Cataclysm Era folder', directory: true }));
+    if (dir) await store.run(() => api.setRecomp(dir), 'Cataclysm Era folder set');
   }
 
   async function pickOutput() {
@@ -108,6 +115,30 @@
         </ol>
       </div>
     {/if}
+
+    <section>
+      <h2>Target</h2>
+      <p class="muted">Choose whether you are modding Cataclysm Era (PC Recomp) or an emulator / Switch.</p>
+      <div class="seg" role="radiogroup" aria-label="Target">
+        <button role="radio" aria-checked={store.isRecomp} class:on={store.isRecomp} onclick={() => store.run(() => api.updateSettings({ target_mode: 'recomp' }))}>Cataclysm Era (PC Recomp)</button>
+        <button role="radio" aria-checked={!store.isRecomp} class:on={!store.isRecomp} onclick={() => store.run(() => api.updateSettings({ target_mode: 'emulator' }))}>Emulator / Switch</button>
+      </div>
+      {#if store.isRecomp}
+        <div class="row">
+          <span class="muted nowrap">Cataclysm Era folder</span>
+          <span class="path mono truncate" class:unset={!s?.recomp_dir} title={s?.recomp_dir ?? ''}>{s?.recomp_dir ?? 'Not set'}</span>
+          <button class="btn" onclick={() => pickRecomp()}><Icon name="folder" size={15} />Browse…</button>
+        </div>
+        {#if recomps.length}
+          <div class="row wrap-row">
+            <span class="muted">Found:</span>
+            {#each recomps.filter((r) => r.root !== s?.recomp_dir) as r (r.root)}
+              <button class="btn" onclick={() => pickRecomp(r.root)}>{r.root}</button>
+            {/each}
+          </div>
+        {/if}
+      {/if}
+    </section>
 
     <section>
       <h2>Game files</h2>
@@ -178,19 +209,26 @@
 
     <section>
       <h2>Output</h2>
-      <p class="muted">Where the merged mod is written. Pick your emulator, a custom folder, or a Switch SD card.</p>
-      <div class="row wrap-row">
-        {#each emulators as e (e.path)}
-          <button
-            class="btn"
-            class:selected={s?.output_dir === e.path}
-            title={e.path}
-            onclick={() => store.run(() => api.updateSettings({ output_dir: e.path, output_subfolder: e.subfolder }))}>{e.name}</button
-          >
-        {/each}
-        <button class="btn" onclick={pickOutput}><Icon name="folder" size={15} />Custom folder…</button>
-        <button class="btn" onclick={pickSd}>Switch SD card…</button>
-      </div>
+      {#if store.isRecomp}
+        <p class="muted">Merged mods go into Cataclysm Era's <span class="mono">mods/</span> folder and are synced with <span class="mono">aoc.ini</span> on Apply.</p>
+        <div class="row wrap-row">
+          <button class="btn" onclick={pickOutput}><Icon name="folder" size={15} />Custom folder…</button>
+        </div>
+      {:else}
+        <p class="muted">Where the merged mod is written. Pick your emulator, a custom folder, or a Switch SD card.</p>
+        <div class="row wrap-row">
+          {#each emulators as e (e.path)}
+            <button
+              class="btn"
+              class:selected={s?.output_dir === e.path}
+              title={e.path}
+              onclick={() => store.run(() => api.updateSettings({ output_dir: e.path, output_subfolder: e.subfolder }))}>{e.name}</button
+            >
+          {/each}
+          <button class="btn" onclick={pickOutput}><Icon name="folder" size={15} />Custom folder…</button>
+          <button class="btn" onclick={pickSd}>Switch SD card…</button>
+        </div>
+      {/if}
       <div class="row">
         <label class="switch-label">
           <input type="checkbox" checked={s?.output_subfolder} onchange={(e) => store.run(() => api.updateSettings({ output_subfolder: e.currentTarget.checked }))} />
@@ -409,7 +447,10 @@
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent);
+  }
+  .seg button.on .swatch {
+    box-shadow: 0 0 0 1.5px var(--on-accent);
   }
   [data-accent-swatch='malice'] {
     background: #ff4f8b;

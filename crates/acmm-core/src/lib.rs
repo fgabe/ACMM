@@ -13,5 +13,6 @@ pub mod nx;
 pub mod package;
 pub mod perf;
 pub mod rdb;
+pub mod recomp;
 pub mod share;
 pub mod video;

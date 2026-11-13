@@ -4,6 +4,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+use super::config::TargetMode;
 use super::exefs::Pchtxt;
 use super::index::GameIndex;
 use super::merger::is_merged_output;
@@ -66,6 +67,8 @@ pub struct CheckInput<'a> {
     pub perf_on: bool,
     /// The Performance panel's 60 FPS patch is on.
     pub perf_fps60: bool,
+    pub target_mode: Option<TargetMode>,
+    pub recomp_dir: Option<&'a Path>,
 }
 
 fn issue(severity: Severity, m: Option<&InstalledMod>, title: impl Into<String>, detail: impl Into<String>) -> Issue {
@@ -114,8 +117,25 @@ fn setup(input: &CheckInput, out: &mut Vec<Issue>) {
         out.push(issue(Severity::Error, None, "No output folder", "Choose where the merged mod goes in Settings → Output.").fix(Fix::OpenSettings));
         return;
     };
-    // Other mods in the same emulator mod folder load alongside the merged one.
-    if let Some(parent) = output.parent() {
+    // Other mods in the same emulator or recomp mod folder load alongside the merged one.
+    if input.target_mode == Some(TargetMode::Recomp)
+        && let (Some(recomp_root), Some(parent)) = (input.recomp_dir, output.parent())
+    {
+        let merged_name = output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "ACMM".into());
+        let others = super::recomp::other_active_mods(recomp_root, parent, &merged_name);
+        if !others.is_empty() {
+            out.push(issue(
+                Severity::Warning,
+                None,
+                format!("{} other active mod{} in Cataclysm Era", others.len(), if others.len() == 1 { "" } else { "s" }),
+                format!(
+                    "{} {} enabled in Cataclysm Era's mods folder alongside the merged mod and can override it.",
+                    others.join(", "),
+                    if others.len() == 1 { "is" } else { "are" },
+                ),
+            ));
+        }
+    } else if let Some(parent) = output.parent() {
         let is_emulator_folder = parent.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(super::config::TITLE_ID));
         if is_emulator_folder {
             let others: Vec<String> = std::fs::read_dir(parent)
@@ -286,6 +306,24 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
                 ),
                 m,
             ));
+        }
+    }
+
+    if input.target_mode == Some(TargetMode::Recomp) {
+        let has_plugin = c.files.keys().any(|k| {
+            let lower = k.to_ascii_lowercase();
+            lower == "exefs/main" || lower.starts_with("exefs/subsdk")
+        });
+        if has_plugin {
+            out.push(
+                issue(
+                    Severity::Warning,
+                    Some(m),
+                    "Code plugin not supported on Cataclysm Era",
+                    "This mod includes exefs/main or subsdk* modules. Cataclysm Era has no Switch module loader and keeps plugin mods disabled.",
+                )
+                .fix(Fix::DisableMod),
+            );
         }
     }
 

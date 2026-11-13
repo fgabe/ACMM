@@ -1,6 +1,25 @@
 import { invoke } from '@tauri-apps/api/core';
 
+export type TargetMode = 'recomp' | 'emulator';
+export const RECOMP_GITHUB_URL = 'https://github.com/fgabe/CataclysmEra';
+
+export type RecompInstall = {
+  root: string;
+  exe: string | null;
+  mods_dir: string;
+  extracted_romfs: string | null;
+  extracted_exefs: string | null;
+};
+
+export type RebuildStatus = {
+  needs_rebuild: boolean;
+  pending_files: string[];
+  can_launch: boolean;
+};
+
 export type Settings = {
+  target_mode: TargetMode | null;
+  recomp_dir: string | null;
   romfs: string | null;
   output_dir: string | null;
   output_subfolder: boolean;
@@ -10,6 +29,7 @@ export type Settings = {
   accent: string;
   perf: PerfSettings;
   applied_perf: PerfSettings | null;
+  applied_output: string | null;
   game_source: GameSource | null;
   screen_height: number | null;
 };
@@ -74,6 +94,7 @@ export type Snapshot = {
   pending: number;
   merging: boolean;
   index: { ready: boolean; loading: boolean; rdbs: number; assets: number; error: string | null };
+  recomp: RebuildStatus | null;
   app_dir: string;
   version: string;
 };
@@ -147,6 +168,8 @@ export type Progress = { fraction: number; message: string };
 export type MergeDone = { ok: boolean; message: string; warnings: number };
 
 export type SettingsPatch = Partial<{
+  target_mode: TargetMode;
+  recomp_dir: string | null;
   output_dir: string | null;
   output_subfolder: boolean;
   merged_name: string;
@@ -220,6 +243,9 @@ export const api = {
   reindex: () => invoke<void>('reindex'),
   detectEmulators: () => invoke<Emulator[]>('detect_emulators'),
   detectDumps: () => invoke<string[]>('detect_dumps'),
+  detectRecomps: () => invoke<RecompInstall[]>('detect_recomps'),
+  setRecomp: (path: string) => invoke<RecompInstall>('set_recomp', { path }),
+  launchRecomp: (rebuild: boolean) => invoke<void>('launch_recomp', { rebuild }),
   apply: () => invoke<void>('apply'),
   clearOutput: () => invoke<number>('clear_output'),
   openPath: (path: string) => invoke<void>('open_path', { path }),

@@ -11,6 +11,7 @@
   import Rail from './components/Rail.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import Toasts from './components/Toasts.svelte';
+  import WelcomeModal from './components/WelcomeModal.svelte';
   import { CATEGORIES } from './lib/api';
   import { store } from './lib/store.svelte';
   import BrowseView from './views/BrowseView.svelte';
@@ -45,8 +46,10 @@
           <SettingsView />
         {:else if store.view === 'browse'}
           <BrowseView />
-        {:else}
+        {:else if !store.isRecomp}
           <PerformanceView />
+        {:else}
+          <ModsView />
         {/if}
         <BottomPanel />
       </main>
@@ -65,6 +68,7 @@
   {#if store.aboutOpen}<AboutDialog />{/if}
   {#if store.shareMode}<ShareDialog />{/if}
   {#if store.packageId}<PackageDialog />{/if}
+  {#if store.snap && store.snap.settings.target_mode === null}<WelcomeModal />{/if}
   <datalist id="cat-list">{#each CATEGORIES as c (c)}<option value={c}></option>{/each}</datalist>
   <Dialogs />
   <Toasts />

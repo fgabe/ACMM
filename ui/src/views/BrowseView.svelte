@@ -3,6 +3,7 @@
   import * as act from '../lib/actions';
   import { sanitize } from '../lib/html';
   import Icon from '../lib/Icon.svelte';
+  import Lightbox from '../components/Lightbox.svelte';
   import { store } from '../lib/store.svelte';
 
   const SORTS: [GbSort, string][] = [
@@ -22,8 +23,12 @@
   let page = $state<GbPage | null>(null);
   let pageError = $state<string | null>(null);
   let shot = $state(0);
+  let lightboxOpen = $state(false);
 
-  const visible = $derived(rows?.filter((r) => !search || `${r.name} ${r.author}`.toLowerCase().includes(search.toLowerCase())) ?? []);
+  const baseRows = $derived(rows?.filter((r) => !(store.isRecomp && PERF_SOURCE_MODS.includes(r.id))) ?? null);
+  const visible = $derived(
+    baseRows?.filter((r) => !search || `${r.name} ${r.author}`.toLowerCase().includes(search.toLowerCase())) ?? []
+  );
   const html = $derived(page ? sanitize(page.html) : '');
   const busy = $derived(store.installBusy > 0 || !!store.install);
 
@@ -32,7 +37,8 @@
     rows = null;
     try {
       rows = await api.gbList(sort);
-      if (selectedId === null && rows.length) selectedId = rows[0].id;
+      const first = rows.find((r) => !(store.isRecomp && PERF_SOURCE_MODS.includes(r.id)));
+      if (selectedId === null && first) selectedId = first.id;
     } catch (e) {
       listError = String(e);
     }
@@ -91,7 +97,7 @@
     {#each SORTS as [id, label] (id)}<option value={id}>{label}</option>{/each}
   </select>
   <button class="btn icon" title="Refresh" aria-label="Refresh" onclick={loadList}><Icon name="refresh" size={16} /></button>
-  <span class="count muted">{rows ? `${rows.length} mods` : ''}</span>
+  <span class="count muted">{baseRows ? `${baseRows.length} mods` : ''}</span>
 </div>
 
 <div class="split">
@@ -156,7 +162,12 @@
       <div class="scroll">
         {#if page.images.length}
           <div class="gallery">
-            <img src={page.images[shot].medium} alt="Screenshot {shot + 1} of {page.images.length} for {page.summary.name}" />
+            <img
+              src={page.images[shot].medium}
+              alt="Screenshot {shot + 1} of {page.images.length} for {page.summary.name}"
+              title="Double-click to view full size"
+              ondblclick={() => (lightboxOpen = true)}
+            />
             {#if page.images.length > 1}
               <button class="nav prev" aria-label="Previous screenshot" onclick={() => (shot = (shot - 1 + page!.images.length) % page!.images.length)}>‹</button>
               <button class="nav next" aria-label="Next screenshot" onclick={() => (shot = (shot + 1) % page!.images.length)}>›</button>
@@ -184,8 +195,12 @@
 
         {#if PERF_SOURCE_MODS.includes(page.summary.id)}
           <div class="notice perf">
-            This mod powers the <strong>Performance panel</strong>. There's nothing to install: the panel downloads the files it needs when you Apply, and picks up the author's updates automatically.
-            <button class="btn primary" onclick={() => (store.view = 'performance')}><Icon name="performance" size={15} />Open Performance panel</button>
+            {#if store.isRecomp}
+              This mod's FPS/graphics patches are handled natively by <strong>Cataclysm Era</strong> and are not needed in Recomp mode.
+            {:else}
+              This mod powers the <strong>Performance panel</strong>. There's nothing to install: the panel downloads the files it needs when you Apply, and picks up the author's updates automatically.
+              <button class="btn primary" onclick={() => (store.view = 'performance')}><Icon name="performance" size={15} />Open Performance panel</button>
+            {/if}
           </div>
         {:else if page.update}
           <div class="notice warn">An update is available. Installing a file below replaces the matching option in your library.</div>
@@ -239,6 +254,16 @@
     {/if}
   </aside>
 </div>
+
+{#if lightboxOpen && page?.images.length}
+  <Lightbox
+    images={page.images.map((i) => i.large || i.medium)}
+    index={shot}
+    alt={page.summary.name}
+    onchange={(i) => (shot = i)}
+    onclose={() => (lightboxOpen = false)}
+  />
+{/if}
 
 <style>
   .toolbar {
@@ -414,8 +439,10 @@
   .gallery img {
     display: block;
     width: 100%;
-    height: 200px;
-    object-fit: cover;
+    height: auto;
+    max-height: 360px;
+    object-fit: contain;
+    background: var(--console);
   }
   .nav {
     position: absolute;

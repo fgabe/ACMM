@@ -30,20 +30,23 @@
     gap: var(--space-4);
     min-height: 26px;
     padding: 0 var(--space-3);
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--rail);
+    border-top: 1px solid var(--line);
+    color: var(--text-soft);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
   }
   .right {
     margin-left: auto;
     white-space: nowrap;
+    color: var(--muted);
   }
   .upd {
     border: 0;
     background: transparent;
-    color: inherit;
+    color: var(--accent);
     font: inherit;
+    font-weight: 600;
     text-decoration: underline;
     cursor: pointer;
     padding: 0;
@@ -52,16 +55,16 @@
   .progress {
     position: relative;
     width: 180px;
-    height: 8px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--on-accent) 25%, transparent);
+    height: 6px;
+    border-radius: 3px;
+    background: var(--field);
     overflow: hidden;
     flex-shrink: 0;
   }
   .bar {
     position: absolute;
     inset: 0 auto 0 0;
-    background: var(--on-accent);
+    background: var(--accent);
     transition: width var(--ease);
   }
 </style>

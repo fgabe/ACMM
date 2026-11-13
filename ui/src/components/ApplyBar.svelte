@@ -5,6 +5,10 @@
   import { store } from '../lib/store.svelte';
 
   const snap = $derived(store.snap);
+  const outputNeedsApply = $derived(
+    !!snap?.merged_output &&
+      (!snap.output_has_merge || (snap.settings.applied_output !== null && snap.settings.applied_output !== snap.merged_output)),
+  );
 </script>
 
 {#if snap?.merging}
@@ -15,8 +19,28 @@
     <button class="btn" onclick={() => store.run(api.cancelChanges)}>Cancel</button>
     <button class="btn primary caps" onclick={() => store.apply()}><Icon name="play" size={13} />Apply</button>
   </div>
+{:else if outputNeedsApply}
+  <div class="pending">
+    <span>Output not applied</span>
+    <button class="btn primary caps" onclick={() => store.apply()}><Icon name="play" size={13} />Apply</button>
+  </div>
 {:else if snap?.output_has_merge}
-  <span class="state ok"><Icon name="check" size={15} stroke={2.4} />Up to date</span>
+  <div class="ready">
+    <span class="state ok"><Icon name="check" size={15} stroke={2.4} />Up to date</span>
+    {#if store.isRecomp && snap.recomp?.needs_rebuild}
+      <button
+        class="btn rebuild caps"
+        title={`ExeFS patches changed (${snap.recomp.pending_files.join(', ')}). Rebuild & launch Cataclysm Era.`}
+        onclick={() => store.launchRecomp(true)}
+      >
+        <Icon name="play" size={13} />Rebuild &amp; Launch
+      </button>
+    {:else if store.isRecomp && snap.recomp?.can_launch}
+      <button class="btn caps" onclick={() => store.launchRecomp(false)}>
+        <Icon name="play" size={13} />Launch
+      </button>
+    {/if}
+  </div>
 {/if}
 
 <style>
@@ -45,5 +69,16 @@
   }
   .state.ok {
     color: var(--ok);
+  }
+  .ready {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .rebuild {
+    background: var(--warn-soft);
+    border-color: var(--warn-line);
+    color: var(--warn);
   }
 </style>
