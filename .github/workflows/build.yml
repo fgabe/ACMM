@@ -55,6 +55,8 @@ jobs:
           ls -la dist
       - uses: actions/upload-artifact@v5
         if: "!startsWith(github.ref, 'refs/tags/v')"
+        # Only a convenience copy; a full storage quota must not fail the build.
+        continue-on-error: true
         with:
           name: acmm-${{ matrix.name }}
           path: dist/*
