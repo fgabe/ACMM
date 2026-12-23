@@ -100,7 +100,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (store.view !== 'mods' || !sel || (e.target as HTMLElement).closest('input, textarea, select')) return;
+    // Keys belong to whatever has focus or is open on top; the list only gets the rest.
+    const target = e.target as HTMLElement;
+    if (e.defaultPrevented || store.view !== 'mods' || !sel || menu) return;
+    if (target.closest('input, textarea, select, .menubar') || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if (e.key === ' ' && target.closest('button, a')) return;
     const pos = store.mods.findIndex((m) => m.id === sel.id);
     if (e.altKey && e.key === 'ArrowUp') move(sel.id, pos - 1);
     else if (e.altKey && e.key === 'ArrowDown') move(sel.id, pos + 1);
@@ -126,6 +130,13 @@
     return have ? m.dlc.filter((d) => !have.includes(d)) : [];
   }
   let menu = $state<{ x: number; y: number; id: string } | null>(null);
+  let menuEl: HTMLDivElement | undefined = $state();
+  // Keep the whole menu inside the window; its height depends on the mod.
+  $effect(() => {
+    if (!menu || !menuEl) return;
+    menu.x = Math.max(0, Math.min(menu.x, window.innerWidth - menuEl.offsetWidth - 8));
+    menu.y = Math.max(0, Math.min(menu.y, window.innerHeight - menuEl.offsetHeight - 8));
+  });
 
   function startEdit() {
     if (sel) editing = { name: sel.name, version: sel.version, author: sel.author, category: sel.category, url: sel.url, description: sel.description };
@@ -139,7 +150,7 @@
   function openMenu(e: MouseEvent, id: string) {
     e.preventDefault();
     store.selectedId = id;
-    menu = { x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 240), id };
+    menu = { x: e.clientX, y: e.clientY, id };
   }
 
   // Run the action before closing: its `m` is a {@const} derived from `menu`, so it
@@ -199,7 +210,7 @@
   {@const m = store.mods.find((x) => x.id === menu!.id)}
   {@const pos = store.mods.findIndex((x) => x.id === menu!.id)}
   {#if m}
-    <div class="ctx" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <div class="ctx" role="menu" bind:this={menuEl} style:left="{menu.x}px" style:top="{menu.y}px">
       <button role="menuitem" onclick={() => menuAction(() => toggle(m.id, !m.enabled))}>{m.enabled ? 'Disable' : 'Enable'}</button>
       <div class="sep"></div>
       <button role="menuitem" disabled={pos === 0} onclick={() => menuAction(() => move(m.id, 0))}>Move to top</button>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Toasts from './Toasts.svelte';
 
   let { title, width = 440, onclose, children, footer }: { title: string; width?: number; onclose: () => void; children: Snippet; footer: Snippet } = $props();
   let dialog: HTMLDialogElement;
@@ -22,6 +23,8 @@
   <h2 id="modal-title">{title}</h2>
   <div class="body">{@render children()}</div>
   <div class="footer">{@render footer()}</div>
+  <!-- An open dialog covers and disables the app's own toasts, so show them here too. -->
+  <Toasts />
 </dialog>
 
 <style>

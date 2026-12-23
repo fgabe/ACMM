@@ -13,25 +13,13 @@
   });
 
   async function chooseRecomp(path?: string) {
-    if (path) {
-      const info = await store.run(() => api.setRecomp(path));
-      if (info) {
-        store.toast('ok', 'Target set to Cataclysm Era');
-        store.view = store.snap?.settings.romfs ? 'mods' : 'settings';
-      }
-      return;
+    const dir = path ?? (await open({ title: 'Choose your Cataclysm Era folder', directory: true }));
+    if (!dir) return; // Cancelled: nothing chosen yet.
+    const info = await store.run(() => api.setRecomp(dir));
+    if (info) {
+      store.toast('ok', 'Target set to Cataclysm Era');
+      store.view = store.snap?.settings.romfs ? 'mods' : 'settings';
     }
-    const dir = await open({ title: 'Choose your Cataclysm Era folder', directory: true });
-    if (dir) {
-      const info = await store.run(() => api.setRecomp(dir));
-      if (info) {
-        store.toast('ok', 'Target set to Cataclysm Era');
-        store.view = store.snap?.settings.romfs ? 'mods' : 'settings';
-      }
-      return;
-    }
-    await store.run(() => api.updateSettings({ target_mode: 'recomp' }));
-    store.view = 'settings';
   }
 
   async function confirmEmulator() {
