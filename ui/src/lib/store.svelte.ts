@@ -11,9 +11,9 @@ function errorText(e: unknown): string {
   return typeof e === 'string' ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
 
-export const LAYOUT_DEFAULTS = { details: 340, bottom: 150 };
+export const LAYOUT_DEFAULTS = { details: 340, bottom: 150, modList: 'showcase' as 'showcase' | 'list' };
 
-/** Panel sizes, remembered in this browser profile (a convenience; defaults if unavailable). */
+/** Panel sizes and the mod list's look, remembered in this browser profile (a convenience; defaults if unavailable). */
 function loadLayout(): typeof LAYOUT_DEFAULTS {
   try {
     return { ...LAYOUT_DEFAULTS, ...JSON.parse(localStorage.getItem('acmm-layout') ?? '{}') };
@@ -73,6 +73,11 @@ class Store {
 
   get selected() {
     return this.mods.find((m) => m.id === this.selectedId) ?? null;
+  }
+
+  /** The Mods view with the selected mod's picture filling the window. */
+  get showcase() {
+    return this.view === 'mods' && this.layout.modList === 'showcase' && this.mods.length > 0;
   }
 
   get isRecomp() {

@@ -2,12 +2,18 @@
   import { api } from '../lib/api';
   import * as act from '../lib/actions';
   import icon from '../assets/icon.png';
-  import { store } from '../lib/store.svelte';
+  import { store, type View } from '../lib/store.svelte';
 
   type Item = { label: string; run: () => void; disabled?: boolean; checked?: boolean } | 'sep';
   let openMenu = $state<string | null>(null);
 
   const snap = $derived(store.snap);
+  const views = $derived<[View, string][]>([
+    ['mods', 'Mods'],
+    ['browse', 'GameBanana'],
+    ...(store.isRecomp ? [] : ([['performance', 'Performance']] as [View, string][])),
+    ['settings', 'Settings'],
+  ]);
 
   const menus = $derived<Record<string, Item[]>>({
     File: [
@@ -52,6 +58,9 @@
         run: () => store.run(() => api.updateSettings({ accent: a })),
       })),
       'sep',
+      { label: 'Mods as a showcase', checked: store.layout.modList === 'showcase', run: () => (store.layout.modList = 'showcase') },
+      { label: 'Mods as a list', checked: store.layout.modList === 'list', run: () => (store.layout.modList = 'list') },
+      'sep',
       { label: 'Show bottom panel', checked: store.bottomOpen, run: () => (store.bottomOpen = !store.bottomOpen) },
     ],
     Help: [
@@ -78,9 +87,14 @@
 
 <svelte:window onclick={onWindowClick} onkeydown={onKey} />
 
-<div class="menubar">
-  <img src={icon} width="22" height="22" alt="" class="mark" />
-  <span class="title">ACMM</span>
+<header class="menubar" class:over-art={store.showcase}>
+  <img src={icon} width="38" height="38" alt="ACMM" class="mark" />
+  <nav aria-label="Main">
+    {#each views as [view, label] (view)}
+      <button class="view" class:current={store.view === view} aria-current={store.view === view ? 'page' : undefined} onclick={() => (store.view = view)}>{label}</button>
+    {/each}
+  </nav>
+  <div class="menus">
   {#each Object.entries(menus) as [name, items] (name)}
     <div class="menu">
       <button
@@ -107,37 +121,76 @@
       {/if}
     </div>
   {/each}
+  </div>
 
   <div class="chips">
     {#if snap?.index.ready}
-      <span class="chip"><span class="dot ok"></span>{snap.settings.game_source ? `Game ${snap.settings.game_source.version ?? '?'} · from your game files` : `Game files ready · ${snap.index.assets.toLocaleString()} assets`}</span>
+      <span class="chip" title="{snap.index.assets.toLocaleString()} assets"><span class="dot ok"></span>{snap.settings.game_source?.version ? `Game ${snap.settings.game_source.version}` : 'Game files ready'}</span>
     {:else if snap?.index.loading}
       <span class="chip"><span class="spinner"></span>Reading game files</span>
     {:else}
       <button class="chip warn" onclick={() => (store.view = 'settings')}><span class="dot bad"></span>Game files not set</button>
     {/if}
   </div>
-</div>
+</header>
 
 <style>
   .menubar {
     display: flex;
     align-items: center;
-    gap: 2px;
-    min-height: 34px;
-    padding: 0 var(--space-2) 0 var(--space-3);
+    flex: 0 0 56px;
+    padding: 0 var(--space-4);
     background: var(--rail);
     border-bottom: 1px solid var(--line);
     font-size: 13px;
     position: relative;
     z-index: 20;
   }
+  /* The picture runs up behind the bar; the scrim keeps the labels readable on any image. */
+  .menubar.over-art {
+    background: transparent;
+    border-bottom-color: transparent;
+  }
+  .menubar.over-art::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 -36px;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(color-mix(in srgb, var(--bg) 92%, transparent), color-mix(in srgb, var(--bg) 80%, transparent) 45%, transparent);
+  }
+  nav,
+  .menus {
+    display: flex;
+    align-self: stretch;
+  }
+  .menus {
+    align-items: center;
+    margin-left: auto;
+  }
+  .view {
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--ease), box-shadow var(--ease);
+  }
+  .view:hover {
+    color: var(--text);
+    box-shadow: inset 0 -3px var(--line);
+  }
+  .view.current {
+    color: var(--text);
+    box-shadow: inset 0 -3px var(--accent);
+  }
+  .view:focus-visible {
+    outline-offset: -3px;
+  }
   .mark {
     margin-right: var(--space-2);
-  }
-  .title {
-    font-weight: 700;
-    margin-right: var(--space-3);
   }
   .menu {
     position: relative;
@@ -158,7 +211,7 @@
   .dropdown {
     position: absolute;
     top: calc(100% + 4px);
-    left: 0;
+    right: 0;
     min-width: 240px;
     padding: var(--space-1);
     background: var(--surface);
@@ -196,7 +249,7 @@
     background: var(--line);
   }
   .chips {
-    margin-left: auto;
+    margin-left: var(--space-3);
     display: flex;
     gap: var(--space-2);
   }
@@ -209,7 +262,8 @@
     border: 1px solid var(--line);
     background: transparent;
     font-size: 12px;
-    color: var(--muted);
+    color: var(--text-soft);
+    white-space: nowrap;
   }
   button.chip {
     cursor: pointer;

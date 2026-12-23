@@ -12,18 +12,20 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
-  --row-h: 34px;
+  --row-h: 28px;
   --ease: 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-:root[data-theme='dark'] {
-  --bg: #1f2120;
-  --rail: #181918;
-  --surface: #262827;
-  --field: #303331;
-  --field-hover: #3a3d3b;
-  --console: #181918;
-  --line: #3a3d3b;
+/* .on-art: text over a picture always sits on a dark scrim, so it keeps the dark theme's colours. */
+:root[data-theme='dark'],
+.on-art {
+  --bg: #0e1011;
+  --rail: #090a0b;
+  --surface: #171a1b;
+  --field: #22262a;
+  --field-hover: #2d3236;
+  --console: #090a0b;
+  --line: #30353a;
   --text: #eceae4;
   --text-soft: #c6c4bc;
   --muted: #a5a39a;
@@ -34,6 +36,7 @@
   --overlay: rgba(8, 9, 8, 0.65);
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   --switch-off: rgba(255, 255, 255, 0.2);
+  --scrim: #0a0b0c;
   color-scheme: dark;
 }
 
@@ -60,22 +63,27 @@
 
 /* --accent marks what's selected or on; --action is the one button to press (same colour unless set).
    Malice is the app icon: bronze, with the red eye for the action. */
-:root[data-theme] { --action: var(--accent); --on-action: var(--on-accent); }
-:root[data-theme='dark'][data-accent='malice'] { --accent: #cfa75f; --on-accent: #1c1608; --action: #b3203c; --on-action: #ffffff; }
-:root[data-theme='dark'][data-accent='ancient'] { --accent: #e0862c; --on-accent: #1c0d00; }
-:root[data-theme='dark'][data-accent='sheikah'] { --accent: #2da8db; --on-accent: #00141f; }
-:root[data-theme='dark'][data-accent='mono'] { --accent: #e4e4e0; --on-accent: #1c1d1b; }
+:root[data-theme], .on-art { --action: var(--accent); --on-action: var(--on-accent); }
+:root[data-theme='dark'][data-accent='malice'], :root[data-accent='malice'] .on-art { --accent: #e0b25c; --on-accent: #17130a; --action: #c0213f; --on-action: #ffffff; }
+:root[data-theme='dark'][data-accent='ancient'], :root[data-accent='ancient'] .on-art { --accent: #e0862c; --on-accent: #1c0d00; }
+:root[data-theme='dark'][data-accent='sheikah'], :root[data-accent='sheikah'] .on-art { --accent: #2da8db; --on-accent: #00141f; }
+:root[data-theme='dark'][data-accent='mono'], :root[data-accent='mono'] .on-art { --accent: #e4e4e0; --on-accent: #1c1d1b; }
 :root[data-theme='light'][data-accent='malice'] { --accent: #74520f; --on-accent: #ffffff; --action: #a81d38; --on-action: #ffffff; }
 :root[data-theme='light'][data-accent='ancient'] { --accent: #994600; --on-accent: #ffffff; }
 :root[data-theme='light'][data-accent='sheikah'] { --accent: #00618c; --on-accent: #ffffff; }
 :root[data-theme='light'][data-accent='mono'] { --accent: #1c1d1b; --on-accent: #ffffff; }
 
-:root {
+:root,
+.on-art {
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-line: color-mix(in srgb, var(--accent) 38%, transparent);
   --warn-soft: color-mix(in srgb, var(--warn) 10%, transparent);
   --warn-line: color-mix(in srgb, var(--warn) 35%, transparent);
   --danger-line: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.on-art {
+  color: var(--text);
 }
 
 *,

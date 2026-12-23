@@ -1,20 +1,27 @@
 <script lang="ts">
+  import { fade } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, CATEGORIES, humanSize, PERF_SOURCE_MODS, type Conflict, type ModDetails, type ModMeta } from '../lib/api';
+  import { api, CATEGORIES, humanSize, PERF_SOURCE_MODS, type Conflict, type ModDetails, type ModMeta, type ModRow } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
+  import emblem from '../assets/emblem.webp';
   import Lightbox from '../components/Lightbox.svelte';
+  import ModArt from '../components/ModArt.svelte';
   import Resizer from '../components/Resizer.svelte';
   import { LAYOUT_DEFAULTS, store } from '../lib/store.svelte';
 
   let filter = $state('');
-  let detailTab = $state<'info' | 'options' | 'files'>('info');
+  let detailTab = $state<'info' | 'options' | 'conflicts' | 'files'>('info');
   let details = $state<ModDetails | null>(null);
-  let preview = $state<string | null>(null);
+  /** The selected mod's picture; the previous one stays until the next has loaded. */
+  let shown = $state<{ key: string; url: string | null } | null>(null);
+  /** The details pane in the showcase; the list always has it. */
+  let paneOpen = $state(false);
   let lightboxOpen = $state(false);
   let editing = $state<ModMeta | null>(null);
-  let rows: HTMLTableRowElement[] = $state([]);
+  let rows: HTMLElement[] = $state([]);
   let drag = $state<{ id: string; from: number; to: number } | null>(null);
   // A press on a row that becomes a drag once the pointer moves; until then it's a click.
   let press: { id: string; from: number; x: number; y: number } | null = null;
@@ -22,7 +29,10 @@
 
   const snap = $derived(store.snap);
   const visible = $derived(
-    store.mods.map((m, i) => ({ m, i })).filter(({ m }) => !filter || m.name.toLowerCase().includes(filter.toLowerCase())),
+    store.mods.map((m, i) => ({ m, i })).filter(({ m }) => {
+      const q = filter.toLowerCase();
+      return [m.name, ...(store.showcase ? [] : [m.id, m.gb_id ?? '', ...m.rdbs])].some((v) => String(v).toLowerCase().includes(q));
+    }),
   );
   const sel = $derived(store.selected);
   // Options only matter with two or more to pick from (or combine).
@@ -31,6 +41,7 @@
       [
         ['info', 'Info'],
         ['options', 'Options'],
+        ['conflicts', 'Conflicts'],
         ['files', 'Files'],
       ] as const
     ).filter(([id]) => id !== 'options' || (sel?.options.length ?? 0) > 1),
@@ -39,18 +50,30 @@
     if (detailTab === 'options' && (sel?.options.length ?? 0) < 2) detailTab = 'info';
   });
 
-  // Load details and the preview whenever the selection (or the mod) changes.
   $effect(() => {
-    const id = store.selectedId;
-    void sel?.has_preview;
-    void sel?.assets;
+    void store.selectedId;
     editing = null;
     details = null;
-    preview = null;
-    if (!id) return;
-    api.getModDetails(id).then((d) => store.selectedId === id && (details = d)).catch(() => {});
-    api.getPreview(id).then((p) => store.selectedId === id && (preview = p)).catch(() => {});
   });
+  $effect(() => {
+    void store.snap; // Files change with the options, and the index may just have finished loading.
+    const id = store.selectedId;
+    if (id) api.getModDetails(id).then((d) => store.selectedId === id && (details = d)).catch(() => {});
+  });
+
+  // A string, so other changes to the mod don't reload the picture.
+  const previewKey = $derived(sel ? `${sel.id}:${sel.preview_at}` : '');
+  $effect(() => {
+    const key = previewKey;
+    if (!key) {
+      shown = null;
+      return;
+    }
+    const show = (url: string | null) => previewKey === key && (shown = { key, url });
+    api.getPreview(key.slice(0, key.lastIndexOf(':'))).then(show).catch(() => show(null));
+  });
+  const preview = $derived(shown?.key === previewKey ? shown.url : null);
+  const artFade = $derived({ duration: prefersReducedMotion.current ? 0 : 180 });
 
   let conflicts = $state<Conflict[]>([]);
   $effect(() => {
@@ -76,14 +99,32 @@
   /** The line runs from the highest mod that beats the selected one to the lowest it beats. */
   const span = $derived({ top: Math.min(selPos, ...relPos), bottom: Math.max(selPos, ...relPos) });
   const relatedMods = $derived(store.mods.flatMap((m) => (related.has(m.id) ? [{ m, ...related.get(m.id)! }] : [])));
+  /** Every file the selected mod shares, for the Conflicts tab. Tables and patches are merged, so nobody loses those. */
+  const shared = $derived(
+    conflicts.flatMap((c) => {
+      if (!sel || !c.mods.includes(sel.id)) return [];
+      const result = c.kind !== 'asset' && c.kind !== 'file' ? 'merged' : c.mods[0] === sel.id ? 'wins' : 'loses';
+      const others = c.mods.filter((id) => id !== sel.id).map((id) => store.mods.find((m) => m.id === id)?.name ?? id);
+      return [{ kind: c.kind, key: c.key, result, others: others.join(', ') }];
+    }),
+  );
+  /** What Apply works with: the enabled mods only. */
+  const totals = $derived(
+    store.mods.filter((m) => m.enabled).reduce((t, m) => ({ n: t.n + 1, assets: t.assets + m.assets, files: t.files + m.files, size: t.size + m.size, unknown: t.unknown + m.unknown }), { n: 0, assets: 0, files: 0, size: 0, unknown: 0 }),
+  );
   const nFiles = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
   // Keep the selected row in view when it changes from the keyboard.
   $effect(() => {
     const k = visible.findIndex(({ m }) => m.id === store.selectedId);
     rows[k]?.scrollIntoView({ block: 'nearest' });
-    if (document.activeElement?.matches('tbody .name')) rows[k]?.querySelector<HTMLElement>('.name')?.focus();
+    if (document.activeElement?.matches('.list .name')) rows[k]?.querySelector<HTMLElement>('.name')?.focus();
   });
+
+  function openPane(tab: typeof detailTab) {
+    paneOpen = !(paneOpen && detailTab === tab);
+    detailTab = tab;
+  }
 
   function toggle(id: string, enabled: boolean) {
     store.run(() => api.setEnabled(id, enabled));
@@ -265,116 +306,50 @@
   {/if}
 {/if}
 
-<div class="toolbar">
-  <label for="profile" class="muted small">Profile</label>
-  <select id="profile" class="field" value={snap?.settings.current_profile} onchange={(e) => store.run(() => api.profileSelect(e.currentTarget.value))}>
-    {#each snap?.profiles ?? [] as p (p)}<option value={p}>{p}</option>{/each}
-  </select>
-  <label for="filter" class="sr-only">Filter mods</label>
-  <div class="search">
-    <Icon name="search" size={15} />
-    <input id="filter" placeholder="Filter mods" bind:value={filter} />
-  </div>
-  <button class="btn" onclick={act.installArchives}><Icon name="plus" size={16} />Install…</button>
-  <button class="btn" onclick={act.installFolder}><Icon name="folder" size={16} />Folder…</button>
+{#snippet nameCell(m: ModRow)}
+  <button class="truncate name" tabindex={store.selectedId === m.id ? 0 : -1} aria-current={store.selectedId === m.id ? 'true' : undefined} onclick={() => (store.selectedId = m.id)}>{m.name}</button>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1 && m.parts}<span class="badge-opt" title={m.options.filter((_, i) => m.parts_on[i]).join(', ')}>{partsOn(m)}/{m.options.length} parts</span>{:else if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}
+{/snippet}
 
-  <ApplyBar />
-</div>
+{#snippet onOff(m: ModRow)}
+  <button
+    class="check"
+    class:on={m.enabled}
+    aria-pressed={m.enabled}
+    aria-label="{m.enabled ? 'Disable' : 'Enable'} {m.name}"
+    onclick={(e) => {
+      e.stopPropagation();
+      toggle(m.id, !m.enabled);
+    }}>{#if m.enabled}<Icon name="check" size={12} stroke={3.4} />{/if}</button
+  >
+{/snippet}
 
-<div class="split">
-  <section class="list" aria-label="Load order">
-    {#if store.mods.length === 0}
-      <div class="empty">
-        <h2>No mods yet</h2>
-        <p>Drop a .zip, .7z or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
-        <div class="row-btns">
-          <button class="btn primary" onclick={act.installArchives}><Icon name="plus" size={16} />Install mod</button>
-          <button class="btn" onclick={() => act.importFolder()}>Import folder…</button>
-        </div>
-      </div>
-    {:else if visible.length === 0}
-      <div class="empty"><h2>No match</h2><p>No installed mod matches “{filter}”.</p></div>
-    {:else}
-      <table class:reordering={!!drag}>
-        <thead>
-          <tr>
-            <th class="c-grip"><span class="sr-only">Drag</span></th>
-            <th class="c-on">On</th>
-            <th class="c-pos" title="0 wins every conflict; new mods go to the bottom">Priority</th>
-            <th>Name</th>
-            <th class="c-status">Shared files</th>
-            <th class="c-cat">Category</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each visible as { m, i }, k (m.id)}
-            {@const st = status(m)}
-            <tr
-              bind:this={rows[k]}
-              class:selected={store.selectedId === m.id}
-              class:off={!m.enabled}
-              class:related={related.has(m.id)}
-              class:drop-before={drag && drag.to === k && drag.from !== k && drag.from !== k - 1}
-              class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
-              class:dragging={drag?.id === m.id}
-              onclick={() => (store.selectedId = m.id)}
-              onpointerdown={(e) => onRowPointerDown(e, m.id, k)}
-              oncontextmenu={(e) => openMenu(e, m.id)}
-            >
-              <td class="c-grip">
-                <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag a row to reorder (or Alt+↑/↓)">
-                  <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4" /><circle cx="7.5" cy="3" r="1.4" /><circle cx="2.5" cy="8" r="1.4" /><circle cx="7.5" cy="8" r="1.4" /><circle cx="2.5" cy="13" r="1.4" /><circle cx="7.5" cy="13" r="1.4" /></svg>
-                </span>
-              </td>
-              <td class="c-on">
-                <button
-                  class="check"
-                  class:on={m.enabled}
-                  aria-pressed={m.enabled}
-                  aria-label="{m.enabled ? 'Disable' : 'Enable'} {m.name}"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    toggle(m.id, !m.enabled);
-                  }}>{#if m.enabled}<Icon name="check" size={12} stroke={3.4} />{/if}</button
-                >
-              </td>
-              <td class="c-pos">
-                {i}
-                <!-- The conflict line: up to what beats the selected mod, down to what it beats. -->
-                {#if i >= span.top && i <= selPos && span.top < selPos}<span class="line over" class:from={i === span.top} class:to={i === selPos}></span>{/if}
-                {#if i >= selPos && i <= span.bottom && span.bottom > selPos}<span class="line under" class:from={i === selPos} class:to={i === span.bottom}></span>{/if}
-                {#if related.has(m.id)}<span class="node {related.get(m.id)?.over ? 'over' : 'under'}"></span>{:else if i === selPos && related.size}<span class="node self"></span>{/if}
-              </td>
-              <td class="c-name"><div class="name-cell"><button class="truncate name" tabindex={store.selectedId === m.id ? 0 : -1} aria-current={store.selectedId === m.id ? 'true' : undefined} onclick={() => (store.selectedId = m.id)}>{m.name}</button>{#if m.update}<span class="badge-upd" title="A newer version is on GameBanana">Update</span>{/if}{#if m.dlc.length}<span class="badge-opt" class:badge-warn={missingDlc(m).length > 0} title={missingDlc(m).length ? `Needs DLC pack ${missingDlc(m).join(', ')}, which isn't in your game files` : `Changes DLC pack ${m.dlc.join(', ')} assets`}>DLC</span>{/if}{#if m.options.length > 1 && m.parts}<span class="badge-opt" title={m.options.filter((_, i) => m.parts_on[i]).join(', ')}>{partsOn(m)}/{m.options.length} parts</span>{:else if m.options.length > 1}<span class="badge-opt" title="{m.options.length} options; {m.options[m.active_option]} is active">{m.options[m.active_option]}</span>{/if}{#if m.warnings.length}<span class="warn-ico" title={m.warnings.join('\n')}><Icon name="warn" size={14} /></span>{/if}</div></td>
-              <td class="c-status {st.cls}">
-                {#if m.enabled && (m.wins || m.loses)}
-                  <button
-                    class="status-btn"
-                    title="Show every shared file"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      store.conflictsOpen = true;
-                    }}>{st.text}</button
-                  >
-                {:else}{st.text}{/if}
-              </td>
-              <td class="c-cat soft truncate">{m.category}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
-  </section>
+{#snippet count(m: ModRow, n: number, cls: string)}
+  {#if n && m.enabled}
+    <button class="status-btn {cls}" title="Show these files" onclick={() => (detailTab = 'conflicts')}>{n}</button>
+  {:else}-{/if}
+{/snippet}
 
-  <Resizer bind:size={store.layout.details} axis="x" reverse min={260} max={() => window.innerWidth * (window.innerWidth > 1050 ? 0.6 : 0.36)} initial={LAYOUT_DEFAULTS.details} label="Resize the details pane" />
+{#snippet modActions(sel: ModRow)}
+  {#if isGb}
+    <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />{sel.update ? 'Get update' : 'GameBanana page'}</button>
+  {:else}
+    <button class="btn" onclick={() => act.openFolder(details?.dir)}><Icon name="folder" size={15} />Open folder</button>
+  {/if}
+  <button class="btn danger" onclick={() => act.removeMod(sel.id)}><Icon name="trash" size={15} />Uninstall</button>
+{/snippet}
+
+{#snippet pane()}
   <aside class="details" aria-label="Mod details" style:flex-basis="{store.layout.details}px">
     {#if !sel}
       <div class="empty"><p>Select a mod to see its details.</p></div>
     {:else}
-      <div class="tabs" role="tablist">
+      <div class="tabs">
+        <div class="tablist" role="tablist">
         {#each tabs as [id, label] (id)}
           <button role="tab" aria-selected={detailTab === id} class:active={detailTab === id} onclick={() => (detailTab = id as typeof detailTab)}>{label}</button>
         {/each}
+        </div>
+        {#if store.showcase}<button class="btn icon ghost" aria-label="Close details" onclick={() => (paneOpen = false)}><Icon name="x" size={16} /></button>{/if}
       </div>
       <div class="pane">
         {#if detailTab === 'info'}
@@ -400,7 +375,10 @@
               {/if}
             </div>
             <p class="byline">{[sel.version && `Version ${sel.version}`, sel.author && `by ${sel.author}`].filter(Boolean).join(' ') || 'No version or author set'}</p>
-            {#if preview && isGb}
+            {#if store.showcase}
+              <!-- The picture already fills the window. -->
+              {#if !isGb}<button class="btn" onclick={setImage}><Icon name="image" size={15} />{preview ? 'Change picture…' : 'Add a picture…'}</button>{/if}
+            {:else if preview && isGb}
               <img class="preview" src={preview} alt="Preview for {sel.name}" title="Double-click to enlarge" ondblclick={() => (lightboxOpen = true)} />
             {:else if preview}
               <button class="preview-btn" onclick={setImage} title="Click to change, double-click to enlarge">
@@ -431,6 +409,7 @@
                   {#each CATEGORIES.includes(sel.category) || !sel.category ? CATEGORIES : [sel.category, ...CATEGORIES] as c (c)}<option value={c}>{c}</option>{/each}
                 </select>
               </dd>
+              {#if !store.showcase}<dt>ID</dt><dd class="mono id">{sel.id}</dd>{#if details}<dt>Folder</dt><dd class="mono id">{details.dir}</dd>{/if}{/if}
               <dt>Size</dt><dd>{humanSize(sel.size)}</dd>
               <dt>Assets</dt><dd>{sel.assets}</dd>
               {#if sel.dlc.length}<dt>Needs</dt><dd>DLC pack {sel.dlc.join(', ')}</dd>{/if}
@@ -499,6 +478,22 @@
           {:else}
             <button class="btn" onclick={() => addOptionFromFile(sel.id)}><Icon name="plus" size={15} />Add option from file…</button>
           {/if}
+        {:else if detailTab === 'conflicts'}
+          {#if !shared.length}
+            <p class="muted">No other enabled mod changes the same files.</p>
+          {:else}
+            <ul class="shared">
+              {#each shared.slice(0, 500) as c, i (i)}
+                <li>
+                  <span class="mono truncate" title={c.key}>{c.key}</span>
+                  <span class="mono {c.result === 'wins' ? 'under' : c.result === 'loses' ? 'over' : 'muted'}">{c.result}</span>
+                  <span class="muted truncate" title={c.others}>{c.kind}, {c.others}</span>
+                </li>
+              {/each}
+            </ul>
+            {#if shared.length > 500}<p class="muted">and {shared.length - 500} more</p>{/if}
+            <button class="btn" onclick={() => (store.conflictsOpen = true)}>All conflicts…</button>
+          {/if}
         {:else}
           {#if !details}
             <div class="state"><span class="spinner"></span>Loading…</div>
@@ -513,20 +508,224 @@
           {/if}
         {/if}
         <div class="spacer"></div>
-        {#if !editing}
+        {#if !editing && !store.showcase}
           <div class="actions">
-            {#if isGb}
-              <button class="btn" onclick={() => openOnGameBanana(sel.gb_id!)}><Icon name="browse" size={15} />{sel.update ? 'Get update' : 'GameBanana page'}</button>
-            {:else}
-              <button class="btn" onclick={() => act.openFolder(details?.dir)}><Icon name="folder" size={15} />Open folder</button>
-            {/if}
-            <button class="btn danger" onclick={() => act.removeMod(sel.id)}><Icon name="trash" size={15} />Uninstall</button>
+            {@render modActions(sel)}
           </div>
         {/if}
       </div>
     {/if}
   </aside>
+{/snippet}
+
+{#snippet toolbar()}
+<div class="toolbar">
+  <label for="profile" class="sr-only">Profile</label>
+  <select id="profile" class="field" title="Profile" value={snap?.settings.current_profile} onchange={(e) => store.run(() => api.profileSelect(e.currentTarget.value))}>
+    {#each snap?.profiles ?? [] as p (p)}<option value={p}>{p}</option>{/each}
+  </select>
+  {#if store.mods.length}
+    <div class="seg" role="group" aria-label="Show mods as">
+      <button class:on={store.showcase} aria-pressed={store.showcase} onclick={() => (store.layout.modList = 'showcase')}><Icon name="image" size={15} />Showcase</button>
+      <button class:on={!store.showcase} aria-pressed={!store.showcase} onclick={() => (store.layout.modList = 'list')}><Icon name="list" size={15} />List</button>
+    </div>
+  {/if}
+  <label for="filter" class="sr-only">Filter mods</label>
+  <div class="search">
+    <Icon name="search" size={15} />
+    <input id="filter" placeholder={store.showcase ? 'Filter mods' : 'Name, ID or RDB'} bind:value={filter} />
+  </div>
+  <button class="btn" onclick={act.installArchives}><Icon name="plus" size={16} />Install…</button>
+  <button class="btn icon" aria-label="Install a mod folder…" title="Install a mod folder…" onclick={act.installFolder}><Icon name="folder" size={16} /></button>
+  {#if !store.showcase}<ApplyBar />{/if}
 </div>
+{/snippet}
+
+{#if store.showcase}
+  <div class="art" aria-hidden="true">
+    {#key shown?.key}
+      {#if shown?.url}
+        <div class="art-img" class:off={!sel?.enabled} style:background-image={`url("${shown.url}")`} transition:fade={artFade}></div>
+      {:else}
+        <img class="emblem" src={emblem} alt="" transition:fade={artFade} />
+      {/if}
+    {/key}
+  </div>
+  <div class="showcase">
+    <div class="col">
+      {@render toolbar()}
+      <section class="list" aria-label="Load order">
+        {#if visible.length === 0}
+          <div class="empty"><h2>No match</h2><p>No installed mod matches “{filter}”.</p></div>
+        {:else}
+          <ol class="strips" class:reordering={!!drag}>
+            {#each visible as { m, i }, k (m.id)}
+              {@const st = status(m)}
+              <!-- Clicking anywhere selects; the name button and the list's keys do the same from the keyboard. -->
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+              <li
+                bind:this={rows[k]}
+                class="strip on-art"
+                class:selected={store.selectedId === m.id}
+                class:off={!m.enabled}
+                class:drop-before={drag && drag.to === k && drag.from !== k && drag.from !== k - 1}
+                class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
+                class:dragging={drag?.id === m.id}
+                onclick={() => (store.selectedId = m.id)}
+                onpointerdown={(e) => onRowPointerDown(e, m.id, k)}
+                oncontextmenu={(e) => openMenu(e, m.id)}
+              >
+                <ModArt id={m.id} previewAt={m.preview_at} />
+                <div class="strip-text">
+                  <span class="num" title="Priority: 0 wins every conflict">{i}</span>
+                  <div class="strip-main">
+                    <div class="name-cell">{@render nameCell(m)}</div>
+                    <div class="strip-sub truncate {st.cls}">{st.text || m.category || 'No category'}</div>
+                  </div>
+                  {@render onOff(m)}
+                </div>
+              </li>
+            {/each}
+          </ol>
+        {/if}
+      </section>
+    </div>
+
+    <section class="stage" aria-label="Selected mod">
+      <div class="stage-body">
+        {#if paneOpen}
+          <Resizer bind:size={store.layout.details} axis="x" reverse min={260} max={() => window.innerWidth * 0.5} initial={LAYOUT_DEFAULTS.details} label="Resize the details pane" />
+          {@render pane()}
+        {/if}
+      </div>
+      <div class="caption on-art">
+        {#if sel && !paneOpen}
+          <h2 class="hero">{sel.name}</h2>
+          <p class="hero-by">{[sel.category, sel.author && `by ${sel.author}`, sel.version && `(version ${sel.version})`].filter(Boolean).join(' ')}</p>
+          {#if relatedMods.length}
+            <ul class="hero-rel">
+              {#each relatedMods.slice(0, 3) as { m, over, files } (m.id)}
+                <li><span class={over ? 'over' : 'under'}>{over ? 'Loses' : 'Wins'} {nFiles(files)}</span> {over ? 'to' : 'over'} <button class="rel-name" onclick={() => (store.selectedId = m.id)}>{m.name}</button></li>
+              {/each}
+              {#if relatedMods.length > 3}<li><button class="rel-name" onclick={() => openPane('info')}>and {relatedMods.length - 3} more</button></li>{/if}
+            </ul>
+          {/if}
+          {#if sel.unknown || sel.warnings.length || missingDlc(sel).length}
+            <button class="hero-warn" onclick={() => openPane('info')}><Icon name="warn" size={15} />This mod may not fully work. See why</button>
+          {/if}
+        {/if}
+        <div class="foot">
+          {#if sel}
+            <button class="btn" aria-expanded={paneOpen && detailTab === 'info'} onclick={() => openPane('info')}>Details</button>
+            {#if sel.options.length > 1}<button class="btn" aria-expanded={paneOpen && detailTab === 'options'} onclick={() => openPane('options')}>Options</button>{/if}
+            {@render modActions(sel)}
+          {/if}
+          <ApplyBar />
+        </div>
+      </div>
+    </section>
+  </div>
+{:else}
+{@render toolbar()}
+
+<div class="split">
+  <section class="list" aria-label="Load order">
+    {#if store.mods.length === 0}
+      <div class="empty">
+        <img src={emblem} alt="" width="150" height="150" class="empty-emblem" />
+        <h2>No mods yet</h2>
+        <p>Drop a .zip, .7z or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
+        <div class="row-btns">
+          <button class="btn primary" onclick={act.installArchives}><Icon name="plus" size={16} />Install mod</button>
+          <button class="btn" onclick={() => act.importFolder()}>Import folder…</button>
+        </div>
+      </div>
+    {:else if visible.length === 0}
+      <div class="empty"><h2>No match</h2><p>No installed mod matches “{filter}”.</p></div>
+    {:else}
+      <table class:reordering={!!drag}>
+        <thead>
+          <tr>
+            <th class="c-grip"><span class="sr-only">Drag</span></th>
+            <th class="c-on">On</th>
+            <th class="c-pos" title="Priority: 0 wins every conflict; new mods go to the bottom">#</th>
+            <th>Name</th>
+            <th class="c-num" title="Shared files this mod wins">Wins</th>
+            <th class="c-num" title="Shared files another mod wins">Loses</th>
+            <th class="c-num" title="Assets that aren't in your game version; they are skipped">Missing</th>
+            <th class="c-num" title="Game assets it replaces">Assets</th>
+            <th class="c-num" title="Other files it adds">Files</th>
+            <th class="c-size">Size</th>
+            <th class="c-rdb" title="Game tables that get patched">RDB</th>
+            <th class="c-ver">Version</th>
+            <th class="c-gb" title="GameBanana mod ID">GB ID</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each visible as { m, i }, k (m.id)}
+            <tr
+              bind:this={rows[k]}
+              class:selected={store.selectedId === m.id}
+              class:off={!m.enabled}
+              class:related={related.has(m.id)}
+              class:drop-before={drag && drag.to === k && drag.from !== k && drag.from !== k - 1}
+              class:drop-after={drag && drag.to === visible.length && k === visible.length - 1 && drag.from !== k}
+              class:dragging={drag?.id === m.id}
+              onclick={() => (store.selectedId = m.id)}
+              onpointerdown={(e) => onRowPointerDown(e, m.id, k)}
+              oncontextmenu={(e) => openMenu(e, m.id)}
+            >
+              <td class="c-grip">
+                <span class="grip" class:disabled={!!filter} onpointerdown={(e) => startDrag(e, m.id, k)} role="presentation" title="Drag a row to reorder (or Alt+↑/↓)">
+                  <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4" /><circle cx="7.5" cy="3" r="1.4" /><circle cx="2.5" cy="8" r="1.4" /><circle cx="7.5" cy="8" r="1.4" /><circle cx="2.5" cy="13" r="1.4" /><circle cx="7.5" cy="13" r="1.4" /></svg>
+                </span>
+              </td>
+              <td class="c-on">
+                {@render onOff(m)}
+              </td>
+              <td class="c-pos">
+                {i}
+                <!-- The conflict line: up to what beats the selected mod, down to what it beats. -->
+                {#if i >= span.top && i <= selPos && span.top < selPos}<span class="line over" class:from={i === span.top} class:to={i === selPos}></span>{/if}
+                {#if i >= selPos && i <= span.bottom && span.bottom > selPos}<span class="line under" class:from={i === selPos} class:to={i === span.bottom}></span>{/if}
+                {#if related.has(m.id)}<span class="node {related.get(m.id)?.over ? 'over' : 'under'}"></span>{:else if i === selPos && related.size}<span class="node self"></span>{/if}
+              </td>
+              <td class="c-name"><div class="name-cell">{@render nameCell(m)}</div></td>
+              <td class="c-num">{@render count(m, m.wins, 'under')}</td>
+              <td class="c-num">{@render count(m, m.loses, 'over')}</td>
+              <td class="c-num" class:bad={m.unknown > 0}>{m.unknown || '-'}</td>
+              <td class="c-num">{m.assets}</td>
+              <td class="c-num">{m.files}</td>
+              <td class="c-size">{humanSize(m.size)}</td>
+              <td class="c-rdb truncate" title={m.rdbs.join('\n')}>{m.rdbs.map((r) => r.replace(/\.rdb$/, '')).join(', ') || '-'}</td>
+              <td class="c-ver truncate" title={m.version}>{m.version || '-'}</td>
+              <td class="c-gb">{m.gb_id ?? '-'}</td>
+            </tr>
+          {/each}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="3"></td>
+            <td>{totals.n} enabled</td>
+            <td colspan="2"></td>
+            <td class="c-num" class:bad={totals.unknown > 0}>{totals.unknown || '-'}</td>
+            <td class="c-num">{totals.assets}</td>
+            <td class="c-num">{totals.files}</td>
+            <td class="c-size">{humanSize(totals.size)}</td>
+            <td colspan="3"></td>
+          </tr>
+        </tfoot>
+      </table>
+    {/if}
+  </section>
+
+  {#if store.mods.length}
+    <Resizer bind:size={store.layout.details} axis="x" reverse min={260} max={() => window.innerWidth * (window.innerWidth > 1050 ? 0.6 : 0.36)} initial={LAYOUT_DEFAULTS.details} label="Resize the details pane" />
+    {@render pane()}
+  {/if}
+</div>
+
+{/if}
 
 {#if lightboxOpen && preview && sel}
   <Lightbox images={[preview]} alt={sel.name} onclose={() => (lightboxOpen = false)} />
@@ -541,9 +740,6 @@
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--line);
     background: var(--surface);
-  }
-  .small {
-    font-size: 12px;
   }
   .search {
     display: flex;
@@ -568,6 +764,284 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
+  .toolbar .seg {
+    align-self: center;
+  }
+  .toolbar .seg button {
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .toolbar .btn,
+  .toolbar .field {
+    min-height: 32px;
+  }
+  .toolbar .btn.icon {
+    width: 32px;
+  }
+
+  /* Showcase: the picture sits behind everything, faded into the page where text goes. */
+  .art {
+    position: fixed;
+    inset: 0 0 0 clamp(270px, 29vw, 380px);
+    z-index: -1;
+    overflow: hidden;
+  }
+  .art::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, var(--bg), transparent 200px);
+  }
+  .art-img {
+    position: absolute;
+    inset: 0;
+    background: 50% 22% / cover no-repeat;
+  }
+  .art-img.off {
+    filter: grayscale(1) brightness(0.5);
+  }
+  .emblem {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(60%, 460px);
+    opacity: 0.35;
+    mask: radial-gradient(circle closest-side, #000 76%, transparent 84%);
+  }
+  .empty-emblem {
+    mask: radial-gradient(circle closest-side, #000 76%, transparent 84%);
+  }
+  .showcase {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .col {
+    flex: 0 0 clamp(300px, 32vw, 410px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .col .toolbar {
+    padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
+    border: 0;
+    background: transparent;
+  }
+  .col .toolbar select,
+  .col .search {
+    flex: 1 1 90px;
+    width: auto;
+    min-width: 0;
+  }
+  /* Fills the first row next to the view switch, so the filter starts the second. */
+  .col .toolbar select {
+    flex-basis: calc(100% - 180px);
+  }
+  .col .list {
+    border: 0;
+  }
+  .strips {
+    list-style: none;
+    margin: 0;
+    padding: 2px var(--space-2) var(--space-3) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .strips.reordering,
+  .strips.reordering * {
+    cursor: grabbing;
+  }
+  .strip {
+    position: relative;
+    flex: 0 0 104px;
+    border-radius: var(--radius);
+    user-select: none;
+  }
+  .strip > :global(.mod-art) {
+    border-radius: inherit;
+  }
+  /* Scrim, then the selection ring on top of the picture. */
+  .strip::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(0deg, color-mix(in srgb, var(--scrim) 88%, transparent), color-mix(in srgb, var(--scrim) 66%, transparent) 50%, transparent 78%);
+    transition: box-shadow var(--ease);
+  }
+  .strip:hover::after {
+    box-shadow: inset 0 0 0 2px var(--accent-line);
+  }
+  .strip.selected::after {
+    box-shadow: inset 0 0 0 3px var(--accent);
+  }
+  .strip.off > :global(.mod-art) {
+    filter: grayscale(1) brightness(0.45);
+  }
+  .strip.off .name {
+    color: var(--text-soft);
+  }
+  .strip.dragging {
+    opacity: 0.4;
+  }
+  .strip.drop-before::before,
+  .strip.drop-after::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--accent);
+  }
+  .strip.drop-before::before {
+    top: -5px;
+  }
+  .strip.drop-after::before {
+    bottom: -5px;
+  }
+  .strip-text {
+    position: absolute;
+    z-index: 1;
+    inset: auto 0 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 14px 10px;
+  }
+  .num {
+    min-width: 22px;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .strip-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .strip .name {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .strip-sub {
+    font-size: 13px;
+    color: var(--text-soft);
+  }
+  .strip-sub.over {
+    color: var(--warn);
+  }
+  .strip-sub.under {
+    color: var(--ok);
+  }
+  .strip-sub.bad {
+    color: var(--danger);
+  }
+  .strip .check {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border: 2px solid var(--text-soft);
+  }
+  .strip .check.on {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .stage {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .stage-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .stage .details {
+    flex-shrink: 1;
+    margin: var(--space-3) var(--space-4) 0 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .caption {
+    position: relative;
+    padding: 0 var(--space-5) var(--space-4) 40px;
+  }
+  /* Starts above the text, so every line sits on the dark part. */
+  .caption::before {
+    content: '';
+    position: absolute;
+    inset: -110px 0 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(transparent, color-mix(in srgb, var(--scrim) 74%, transparent) 110px, color-mix(in srgb, var(--scrim) 94%, transparent));
+    mask: linear-gradient(90deg, transparent, #000 40px);
+  }
+  .hero {
+    max-width: 16em;
+    font-size: clamp(30px, 4vw, 52px);
+    font-weight: 700;
+    line-height: 1.04;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .hero-by {
+    margin: var(--space-2) 0 0;
+    font-size: 16px;
+    color: var(--text-soft);
+  }
+  .hero-rel {
+    list-style: none;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    font-size: 15px;
+  }
+  .hero-rel .rel-name {
+    font-weight: 600;
+  }
+  .hero-warn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: var(--space-2);
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--warn);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .hero-warn:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
+  .foot :global(.btn) {
+    min-height: 38px;
+    padding: 0 var(--space-4);
+    font-size: 14px;
+  }
+  .foot .btn[aria-expanded='true'] {
+    border-color: var(--accent);
+  }
   .split {
     flex: 1;
     display: flex;
@@ -578,9 +1052,15 @@
     min-width: 0;
     overflow: auto;
     border-right: 1px solid var(--line);
+    /* Keeps a row picked from the keyboard clear of the table's fixed header and totals. */
+    scroll-padding: 34px 0;
+  }
+  th:not(.c-num, .c-size) {
+    text-align: left;
   }
   table {
     width: 100%;
+    min-width: 900px;
     border-collapse: collapse;
     table-layout: fixed;
   }
@@ -588,11 +1068,10 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    padding: 8px 6px;
-    background: var(--bg);
+    padding: 6px;
+    background: var(--surface);
     border-bottom: 1px solid var(--line);
-    text-align: left;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--muted);
   }
@@ -609,6 +1088,9 @@
   table.reordering,
   table.reordering * {
     cursor: grabbing;
+  }
+  tbody tr + tr td {
+    border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
   }
   tbody tr:hover td {
     background: var(--hover);
@@ -647,9 +1129,7 @@
   }
   .c-pos {
     position: relative;
-    width: 84px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
+    width: 56px;
   }
   .line,
   .node {
@@ -688,26 +1168,41 @@
   .under {
     color: var(--ok);
   }
-  .c-cat {
-    width: 130px;
+  .c-num {
+    width: 57px;
   }
-  .c-status {
-    width: 130px;
+  .c-size {
+    width: 76px;
   }
-  td.c-status {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--muted);
-    white-space: nowrap;
+  .c-num,
+  .c-size {
+    text-align: right;
   }
-  td.c-status.over {
-    color: var(--warn);
+  .c-rdb {
+    width: 14%;
+    padding-left: var(--space-4);
   }
-  td.c-status.under {
-    color: var(--ok);
+  .c-ver {
+    width: 64px;
   }
-  td.c-status.bad {
+  .c-gb {
+    width: 62px;
+  }
+  td:not(.c-name) {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-soft);
+  }
+  td.bad {
     color: var(--danger);
+  }
+  tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    font-weight: 600;
   }
   .name-cell {
     display: flex;
@@ -773,12 +1268,17 @@
     background: var(--surface);
     min-width: 0;
   }
+  .tablist {
+    display: flex;
+    margin-right: auto;
+  }
   .tabs {
     display: flex;
+    align-items: center;
     padding: 0 var(--space-2);
     border-bottom: 1px solid var(--line);
   }
-  .tabs button {
+  .tabs [role='tab'] {
     min-height: 38px;
     padding: 0 14px;
     border: 0;
@@ -788,10 +1288,10 @@
     cursor: pointer;
     transition: color var(--ease), box-shadow var(--ease);
   }
-  .tabs button:hover {
+  .tabs [role='tab']:hover {
     color: var(--text);
   }
-  .tabs button.active {
+  .tabs [role='tab'].active {
     color: var(--text);
     box-shadow: inset 0 -2px 0 var(--accent);
   }
@@ -929,7 +1429,8 @@
     margin-top: var(--space-2);
   }
   .status-btn {
-    padding: 0;
+    padding: 0 4px;
+    margin: 0 -4px;
     border: 0;
     background: transparent;
     color: inherit;
@@ -979,6 +1480,7 @@
     font-size: 12.5px;
   }
   .opt-list {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     border: 1px solid var(--line);
@@ -1050,6 +1552,27 @@
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
+  }
+  .id {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .shared {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    user-select: text;
+  }
+  .shared li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .shared li .truncate:last-child {
+    grid-column: 1 / -1;
+    font-size: 12px;
   }
   .files {
     list-style: none;
@@ -1144,13 +1667,5 @@
     margin-left: auto;
     font-size: 11.5px;
     color: var(--muted);
-  }
-  @media (max-width: 1050px) {
-    .c-cat {
-      display: none;
-    }
-    .details {
-      max-width: 36vw;
-    }
   }
 </style>

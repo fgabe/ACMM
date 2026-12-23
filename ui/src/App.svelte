@@ -8,7 +8,6 @@
   import ShareDialog from './components/ShareDialog.svelte';
   import Dialogs from './components/Dialogs.svelte';
   import MenuBar from './components/MenuBar.svelte';
-  import Rail from './components/Rail.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import Toasts from './components/Toasts.svelte';
   import WelcomeModal from './components/WelcomeModal.svelte';
@@ -37,23 +36,20 @@
 {:else}
   <div class="shell">
     <MenuBar />
-    <div class="middle">
-      <Rail />
-      <main>
-        {#if store.view === 'mods'}
-          <ModsView />
-        {:else if store.view === 'settings'}
-          <SettingsView />
-        {:else if store.view === 'browse'}
-          <BrowseView />
-        {:else if !store.isRecomp}
-          <PerformanceView />
-        {:else}
-          <ModsView />
-        {/if}
-        <BottomPanel />
-      </main>
-    </div>
+    <main>
+      {#if store.view === 'mods'}
+        <ModsView />
+      {:else if store.view === 'settings'}
+        <SettingsView />
+      {:else if store.view === 'browse'}
+        <BrowseView />
+      {:else if !store.isRecomp}
+        <PerformanceView />
+      {:else}
+        <ModsView />
+      {/if}
+      {#if store.bottomOpen}<BottomPanel />{/if}
+    </main>
     <StatusBar />
   </div>
   {#if store.dragOver}
@@ -80,14 +76,9 @@
     display: flex;
     flex-direction: column;
   }
-  .middle {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-  }
   main {
     flex: 1;
-    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }

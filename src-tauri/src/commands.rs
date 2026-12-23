@@ -130,8 +130,10 @@ pub struct ModRow {
     url: String,
     source: String,
     enabled: bool,
-    has_preview: bool,
+    /// When the preview image last changed (ms), so the UI knows to reload it. None without one.
+    preview_at: Option<u64>,
     assets: usize,
+    /// Game tables Apply patches for this mod: the ones it ships and the ones its assets are in.
     rdbs: Vec<String>,
     files: usize,
     size: u64,
@@ -201,9 +203,20 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
                 url: m.meta.url.clone(),
                 source: m.meta.source.clone(),
                 enabled: pm.enabled,
-                has_preview: m.preview_path().is_some(),
+                preview_at: m
+                    .preview_path()
+                    .and_then(|p| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64),
                 assets: m.contents.data.len(),
-                rdbs: m.contents.rdbs.keys().cloned().collect(),
+                rdbs: m
+                    .contents
+                    .rdbs
+                    .keys()
+                    .cloned()
+                    .chain(s.index.iter().flat_map(|i| m.contents.data.keys().flat_map(|k| i.rdbs_for(*k)).map(|r| r.to_string())))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
                 files: m.contents.files.len(),
                 size: m.contents.total_bytes,
                 warnings: m.contents.warnings.clone(),

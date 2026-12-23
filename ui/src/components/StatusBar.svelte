@@ -6,6 +6,7 @@
 </script>
 
 <footer>
+  <button class="link" aria-expanded={store.bottomOpen} onclick={() => (store.bottomOpen = !store.bottomOpen)}>Log</button>
   {#if store.progress}
     <span class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(store.progress.fraction * 100)}>
       <span class="bar" style:width="{Math.round(store.progress.fraction * 100)}%"></span>
@@ -19,8 +20,11 @@
     <button class="upd" onclick={() => (store.view = 'browse')}>GameBanana: {updates} update{updates === 1 ? '' : 's'}</button>
   {/if}
   <span class="right">
-    {#if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
+    {#if store.view === 'mods'}<!-- The Mods view shows this next to Apply. -->{:else if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
   </span>
+  {#if store.snap?.settings.target_mode}
+    <button class="link" title="What you're modding for. Change it in Settings" onclick={() => (store.view = 'settings')}>{store.isRecomp ? 'Cataclysm Era' : 'Emulator / Switch'}</button>
+  {/if}
 </footer>
 
 <style>
@@ -40,6 +44,22 @@
     margin-left: auto;
     white-space: nowrap;
     color: var(--muted);
+  }
+  .link {
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    padding: 2px 6px;
+    margin: 0 -6px;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .link:hover,
+  .link[aria-expanded='true'] {
+    color: var(--text);
+    background: var(--field);
   }
   .upd {
     border: 0;

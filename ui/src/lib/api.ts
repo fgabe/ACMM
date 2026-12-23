@@ -67,7 +67,7 @@ export type ModRow = {
   url: string;
   source: string;
   enabled: boolean;
-  has_preview: boolean;
+  preview_at: number | null;
   assets: number;
   rdbs: string[];
   files: number;
