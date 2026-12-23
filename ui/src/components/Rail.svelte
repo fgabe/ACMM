@@ -24,6 +24,7 @@
       <button
         class="item"
         class:current={store.view === it.view}
+        title={it.label}
         aria-current={store.view === it.view ? 'page' : undefined}
         onclick={() => (store.view = it.view)}
       >
@@ -34,7 +35,7 @@
   </div>
 
   {#if store.snap?.settings.target_mode}
-    <button class="target" onclick={() => (store.view = 'settings')} title="Change target in Settings">
+    <button class="target" onclick={() => (store.view = 'settings')} title="Target: {store.isRecomp ? 'Cataclysm Era' : 'Emulator / Switch'}. Change it in Settings">
       <span class="dot" class:recomp={store.isRecomp}></span>
       <span class="target-text">
         <span class="target-label">Target</span>
@@ -50,60 +51,57 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: var(--space-3) var(--space-2);
+    padding: var(--space-2) 0;
     background: var(--rail);
-    border-right: 1px solid var(--line);
   }
   .group {
     display: flex;
     flex-direction: column;
-    gap: 2px;
   }
   .item {
     width: 100%;
-    height: 34px;
-    padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
+    height: 40px;
+    padding: 0 var(--space-4);
+    border: 0;
     background: transparent;
     color: var(--text-soft);
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 13.5px;
+    gap: var(--space-3);
+    font-size: 14px;
     font-weight: 500;
     cursor: pointer;
     text-align: left;
-    transition: background var(--ease), color var(--ease), border-color var(--ease);
+    transition: background var(--ease), color var(--ease);
+  }
+  .item:focus-visible,
+  .target:focus-visible {
+    outline-offset: -2px;
   }
   .item:hover {
     background: var(--hover);
     color: var(--text);
   }
   .item.current {
-    background: var(--surface);
-    border-color: var(--line);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .item.current :global(svg) {
+    background: var(--bg);
     color: var(--accent);
+    font-weight: 600;
   }
   .target {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
+    gap: var(--space-3);
+    min-height: 44px;
+    padding: var(--space-1) 21px;
+    border: 0;
+    background: transparent;
     color: var(--text);
     cursor: pointer;
     text-align: left;
-    transition: background var(--ease), border-color var(--ease);
+    transition: background var(--ease);
   }
   .target:hover {
-    background: var(--field-hover);
+    background: var(--hover);
   }
   .dot {
     width: 8px;
@@ -121,7 +119,7 @@
     min-width: 0;
   }
   .target-label {
-    font-size: 10.5px;
+    font-size: 12px;
     color: var(--muted);
     line-height: 1.1;
   }
@@ -129,5 +127,19 @@
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.3;
+  }
+  /* Small windows: icons only, so the content gets the room. */
+  @media (max-width: 1050px) {
+    nav {
+      flex-basis: 50px;
+    }
+    .item span,
+    .target-text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
   }
 </style>

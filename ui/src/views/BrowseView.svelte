@@ -277,10 +277,7 @@
   }
   h1 {
     margin: 0 var(--space-2) 0 0;
-    font-family: var(--font-display);
     font-size: 20px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .small {
     font-size: 12px;
@@ -337,8 +334,6 @@
     border-bottom: 1px solid var(--line);
     text-align: left;
     font-size: 11.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   td {
@@ -351,9 +346,6 @@
   }
   tbody tr.selected td {
     background: var(--accent-soft);
-  }
-  tbody tr.selected td:nth-child(2) {
-    box-shadow: inset 2px 0 0 var(--accent);
   }
   .c-thumb {
     width: 88px;
@@ -487,7 +479,6 @@
   }
   h2 {
     margin: 0;
-    font-family: var(--font-display);
     font-size: 24px;
     line-height: 1.15;
   }

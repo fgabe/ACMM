@@ -179,7 +179,7 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
     let s = state.lock();
     let enabled = s.enabled_mods();
     let mut stats: HashMap<&str, (usize, usize)> = HashMap::new();
-    for c in merger::find_conflicts(&enabled).iter().filter(|c| c.kind != ConflictKind::Rdb) {
+    for c in merger::find_conflicts(&enabled).iter().filter(|c| matches!(c.kind, ConflictKind::Asset | ConflictKind::File)) {
         for (pos, &mi) in c.mods.iter().enumerate() {
             let e = stats.entry(enabled[mi].id.as_str()).or_default();
             if pos == 0 { e.0 += 1 } else { e.1 += 1 }
@@ -1220,6 +1220,8 @@ pub struct ConflictRow {
     key: String,
     winner: String,
     losers: Vec<String>,
+    /// Mod ids, the winner first.
+    mods: Vec<String>,
 }
 
 #[tauri::command]
@@ -1238,6 +1240,7 @@ pub fn get_conflicts(state: State<'_, AppState>) -> Vec<ConflictRow> {
             key: c.key,
             winner: enabled[c.mods[0]].meta.name.clone(),
             losers: c.mods[1..].iter().map(|&i| enabled[i].meta.name.clone()).collect(),
+            mods: c.mods.iter().map(|&i| enabled[i].id.clone()).collect(),
         })
         .collect()
 }

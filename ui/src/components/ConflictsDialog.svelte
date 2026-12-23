@@ -70,8 +70,6 @@
     border-bottom: 1px solid var(--line);
     text-align: left;
     font-size: 11.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   td {

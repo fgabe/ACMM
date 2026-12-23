@@ -170,7 +170,7 @@
             <button class="btn" disabled={reading || !keysPath} title={f} onclick={() => useFiles([f])}>Use {fileName(f)}</button>
           {/each}
         </div>
-        <p class="muted small">Pick the base game and its update together (a combined XCI like yours holds both). Your files are only read, never changed. The app keeps just the 8 RDB files it needs (about 14 MB) and reads the files again when they change.</p>
+        <p class="muted small">Pick the base game and its update together (a combined XCI holds both). Your files are only read, never changed. The app keeps just the 8 RDB files it needs (about 14 MB) and reads the files again when they change.</p>
       {:else if mode === 'dump'}
         <p class="muted">A folder with the game's <span class="mono">asset/*.rdb</span> files: a full RomFS dump, or just those 8 files (about 14 MB). In Citron, Eden or yuzu: right-click the game → <em>Dump RomFS</em>.</p>
         <details class="howto">
@@ -324,10 +324,7 @@
   }
   h1 {
     margin: 0;
-    font-family: var(--font-display);
     font-size: 22px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   section {
     display: flex;
@@ -453,7 +450,7 @@
     box-shadow: 0 0 0 1.5px var(--on-accent);
   }
   [data-accent-swatch='malice'] {
-    background: #ff4f8b;
+    background: #b3203c;
   }
   [data-accent-swatch='ancient'] {
     background: #ff9b3d;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
   import * as act from '../lib/actions';
+  import icon from '../assets/icon.png';
   import { store } from '../lib/store.svelte';
 
   const snap = $derived(store.snap);
@@ -21,10 +22,7 @@
 
 <Modal title="About ACMM" width={520} onclose={close}>
   <div class="head">
-    <svg width="48" height="48" viewBox="0 0 34 34" aria-hidden="true" class="mark">
-      <path d="M17 3 C10 10 6 15 6 21 a11 11 0 0 0 22 0 C28 15 24 10 17 3 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
-      <circle cx="17" cy="21" r="4.5" fill="currentColor" />
-    </svg>
+    <img src={icon} width="56" height="56" alt="" class="mark" />
     <div>
       <div class="name">ACMM <span class="version mono">{snap?.version}</span></div>
       <div class="muted">Age of Calamity Mod Manager: installs, orders and merges mods for Hyrule Warriors: Age of Calamity on Switch emulators and consoles.</div>
@@ -74,11 +72,9 @@
     align-items: flex-start;
   }
   .mark {
-    color: var(--accent);
     flex-shrink: 0;
   }
   .name {
-    font-family: var(--font-display);
     font-size: 26px;
     font-weight: 700;
     letter-spacing: 0.04em;

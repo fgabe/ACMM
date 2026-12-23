@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import * as act from '../lib/actions';
+  import icon from '../assets/icon.png';
   import { store } from '../lib/store.svelte';
 
   type Item = { label: string; run: () => void; disabled?: boolean; checked?: boolean } | 'sep';
@@ -78,10 +79,7 @@
 <svelte:window onclick={onWindowClick} onkeydown={onKey} />
 
 <div class="menubar">
-  <svg width="18" height="18" viewBox="0 0 34 34" aria-hidden="true" class="mark">
-    <path d="M17 3 C10 10 6 15 6 21 a11 11 0 0 0 22 0 C28 15 24 10 17 3 Z" fill="none" stroke="currentColor" stroke-width="3" />
-    <circle cx="17" cy="21" r="5" fill="currentColor" />
-  </svg>
+  <img src={icon} width="22" height="22" alt="" class="mark" />
   <span class="title">ACMM</span>
   {#each Object.entries(menus) as [name, items] (name)}
     <div class="menu">
@@ -135,7 +133,6 @@
     z-index: 20;
   }
   .mark {
-    color: var(--accent);
     margin-right: var(--space-2);
   }
   .title {

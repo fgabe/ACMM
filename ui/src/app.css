@@ -2,7 +2,6 @@
 
 :root {
   --font-ui: 'Barlow', system-ui, sans-serif;
-  --font-display: 'Barlow Condensed', 'Barlow', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
   --radius-sm: 3px;
@@ -18,55 +17,58 @@
 }
 
 :root[data-theme='dark'] {
-  --bg: #1b1b1d;
-  --rail: #141416;
-  --surface: #222225;
-  --field: #29292d;
-  --field-hover: #323237;
-  --console: #161618;
-  --line: #343439;
-  --text: #ededef;
-  --text-soft: #c2c2c8;
-  --muted: #8e8e98;
-  --ok: #4cc38a;
-  --warn: #e5b84b;
-  --danger: #e55d6f;
-  --hover: rgba(255, 255, 255, 0.05);
-  --overlay: rgba(8, 8, 10, 0.65);
+  --bg: #1f2120;
+  --rail: #181918;
+  --surface: #262827;
+  --field: #303331;
+  --field-hover: #3a3d3b;
+  --console: #181918;
+  --line: #3a3d3b;
+  --text: #eceae4;
+  --text-soft: #c6c4bc;
+  --muted: #a5a39a;
+  --ok: #7fbf8e;
+  --warn: #f0935a;
+  --danger: #f4786f;
+  --hover: rgba(255, 255, 255, 0.04);
+  --overlay: rgba(8, 9, 8, 0.65);
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   --switch-off: rgba(255, 255, 255, 0.2);
   color-scheme: dark;
 }
 
 :root[data-theme='light'] {
-  --bg: #f3f3f4;
-  --rail: #e9e9ec;
-  --surface: #ffffff;
+  --bg: #f1f1ee;
+  --rail: #e4e4df;
+  --surface: #fbfbf9;
   --field: #ffffff;
-  --field-hover: #f2f2f4;
-  --console: #ebebee;
-  --line: #d4d4d8;
-  --text: #18181b;
-  --text-soft: #3f3f46;
-  --muted: #666670;
-  --ok: #16794a;
-  --warn: #8a5a00;
+  --field-hover: #efefeb;
+  --console: #e9e9e5;
+  --line: #cfcfc8;
+  --text: #1c1d1b;
+  --text-soft: #3f413d;
+  --muted: #5c5e58;
+  --ok: #1c6f43;
+  --warn: #984405;
   --danger: #b3243a;
   --hover: rgba(0, 0, 0, 0.04);
-  --overlay: rgba(20, 20, 24, 0.35);
+  --overlay: rgba(20, 21, 20, 0.35);
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
   --switch-off: rgba(0, 0, 0, 0.24);
   color-scheme: light;
 }
 
-:root[data-theme='dark'][data-accent='malice'] { --accent: #d94878; --on-accent: #ffffff; }
-:root[data-theme='dark'][data-accent='ancient'] { --accent: #d9822b; --on-accent: #1c0d00; }
+/* --accent marks what's selected or on; --action is the one button to press (same colour unless set).
+   Malice is the app icon: bronze, with the red eye for the action. */
+:root[data-theme] { --action: var(--accent); --on-action: var(--on-accent); }
+:root[data-theme='dark'][data-accent='malice'] { --accent: #cfa75f; --on-accent: #1c1608; --action: #b3203c; --on-action: #ffffff; }
+:root[data-theme='dark'][data-accent='ancient'] { --accent: #e0862c; --on-accent: #1c0d00; }
 :root[data-theme='dark'][data-accent='sheikah'] { --accent: #2da8db; --on-accent: #00141f; }
-:root[data-theme='dark'][data-accent='mono'] { --accent: #e4e4e7; --on-accent: #18181b; }
-:root[data-theme='light'][data-accent='malice'] { --accent: #be185d; --on-accent: #ffffff; }
-:root[data-theme='light'][data-accent='ancient'] { --accent: #b35400; --on-accent: #ffffff; }
-:root[data-theme='light'][data-accent='sheikah'] { --accent: #006c9c; --on-accent: #ffffff; }
-:root[data-theme='light'][data-accent='mono'] { --accent: #18181b; --on-accent: #ffffff; }
+:root[data-theme='dark'][data-accent='mono'] { --accent: #e4e4e0; --on-accent: #1c1d1b; }
+:root[data-theme='light'][data-accent='malice'] { --accent: #74520f; --on-accent: #ffffff; --action: #a81d38; --on-action: #ffffff; }
+:root[data-theme='light'][data-accent='ancient'] { --accent: #994600; --on-accent: #ffffff; }
+:root[data-theme='light'][data-accent='sheikah'] { --accent: #00618c; --on-accent: #ffffff; }
+:root[data-theme='light'][data-accent='mono'] { --accent: #1c1d1b; --on-accent: #ffffff; }
 
 :root {
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -113,6 +115,11 @@ textarea {
   user-select: text;
 }
 
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 a {
   color: var(--accent);
 }
@@ -156,11 +163,11 @@ a {
 }
 .btn.primary {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--action);
+  color: var(--on-action);
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent);
+  background: var(--action);
   filter: brightness(1.08);
 }
 .btn.danger {
@@ -245,10 +252,7 @@ select.field {
 }
 .empty h2 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 22px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 20px;
   color: var(--text);
 }
 .empty p {

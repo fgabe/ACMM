@@ -45,7 +45,6 @@
   h2 {
     margin: 0;
     padding: var(--space-4) var(--space-4) var(--space-2);
-    font-family: var(--font-display);
     font-size: 21px;
     letter-spacing: 0.03em;
   }

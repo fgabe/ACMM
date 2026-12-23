@@ -18,7 +18,8 @@
   <Resizer bind:size={store.layout.bottom} axis="y" reverse min={80} max={() => window.innerHeight * 0.6} initial={LAYOUT_DEFAULTS.bottom} label="Resize the bottom panel" />
 {/if}
 <section class="bottom" class:collapsed={!store.bottomOpen} aria-label="Bottom panel" style:height={store.bottomOpen ? `${store.layout.bottom}px` : null}>
-  <div class="tabs" role="tablist">
+  <div class="tabs">
+    <div class="tablist" role="tablist">
     {#each [['log', 'Log'], ['install', 'Install'], ['deploy', 'Deploy']] as [id, label] (id)}
       <button
         role="tab"
@@ -30,6 +31,7 @@
         }}>{label}</button
       >
     {/each}
+    </div>
     <span class="last truncate">
       {#if !store.bottomOpen && store.log.length}{store.log[store.log.length - 1].text}{/if}
     </span>
@@ -92,6 +94,10 @@
     padding: 0 var(--space-2);
     border-bottom: 1px solid var(--line);
     min-height: 32px;
+  }
+  .tablist {
+    display: flex;
+    gap: 2px;
   }
   .tabs button[role='tab'] {
     min-height: 32px;

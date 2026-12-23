@@ -109,10 +109,7 @@
     border: 2px dashed var(--accent);
     border-radius: var(--radius-lg);
     background: var(--surface);
-    font-family: var(--font-display);
     font-size: 26px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .busy {
     position: fixed;

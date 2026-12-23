@@ -306,10 +306,7 @@
   }
   h1 {
     margin: 0;
-    font-family: var(--font-display);
     font-size: 20px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .switch-label {
     display: flex;
@@ -381,6 +378,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+    flex-shrink: 0;
     min-height: 56px;
     padding: 10px 12px;
     border-radius: var(--radius);
@@ -470,6 +468,7 @@
   }
   .custom {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }

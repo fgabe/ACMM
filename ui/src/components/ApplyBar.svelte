@@ -49,15 +49,10 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 3px 3px 3px var(--space-3);
-    border-radius: var(--radius);
-    background: var(--warn-soft);
-    border: 1px solid var(--warn-line);
-    font-weight: 600;
-    color: var(--warn);
   }
-  .pending .btn {
-    min-height: 28px;
+  .pending > span {
+    margin-right: var(--space-1);
+    font-weight: 600;
   }
   .state {
     margin-left: auto;
