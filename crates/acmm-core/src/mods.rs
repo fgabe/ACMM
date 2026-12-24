@@ -551,6 +551,10 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
 fn replace_content(c: &Candidate, root: &Path) -> Result<()> {
     const SUBS: [&str; 3] = ["romfs", "exefs", "cheats"];
     let (new, old) = (root.join(".new"), root.join(".old"));
+    // An earlier update that failed or was killed may have left the mod's only copy in there.
+    for sub in SUBS.iter().filter(|s| old.join(s).exists() && !root.join(s).exists()) {
+        std::fs::rename(old.join(sub), root.join(sub))?;
+    }
     for d in [&new, &old] {
         if d.exists() {
             std::fs::remove_dir_all(d)?;
@@ -580,11 +584,13 @@ fn replace_content(c: &Candidate, root: &Path) -> Result<()> {
     result
 }
 
-/// Delete unpacked archives and half-made mods left behind when the app was killed. Only old
-/// ones: another ACMM (or its command line) may be installing right now.
+/// Delete unpacked archives and half-made mods left behind when the app was killed, and
+/// GameBanana downloads (the library has its own copy). Only old ones: another ACMM (or its
+/// command line) may be installing right now.
 pub fn remove_leftovers() {
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-    for (dir, prefixes) in [(mods_dir(), &[STAGING_PREFIX][..]), (super::config::cache_dir(), &["extract-", "package-", "testmod-"][..])] {
+    let cache = super::config::cache_dir();
+    for (dir, prefixes) in [(mods_dir(), &[STAGING_PREFIX][..]), (cache.join("downloads"), &[""][..]), (cache, &["extract-", "package-", "testmod-"][..])] {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let ours = prefixes.iter().any(|p| e.file_name().to_string_lossy().starts_with(p));
             let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > DAY));
@@ -1022,6 +1028,35 @@ mod tests {
         assert!(labels.contains(&"Hollow_Terrako"), "hex-named assets in data/ are found: {labels:?}");
         assert!(is_asset_name("8d932507.g1m") && is_asset_name("0x8d932507.file") && is_asset_name("0x8d932507"));
         assert!(!is_asset_name("readme.txt") && !is_asset_name("12345678") && !is_asset_name("deadbeefcafe.g1t"));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)] // Only there can a folder's date be set with std.
+    fn old_downloads_are_deleted() {
+        let downloads = crate::config::cache_dir().join("downloads");
+        let (old, new) = (downloads.join(format!("1{}", unique_suffix())), downloads.join(format!("2{}", unique_suffix())));
+        for d in [&old, &new] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("mod.zip"), b"x").unwrap();
+        }
+        let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        std::fs::File::open(&old).unwrap().set_modified(two_days_ago).unwrap();
+        remove_leftovers();
+        assert!(!old.exists() && new.join("mod.zip").is_file());
+        std::fs::remove_dir_all(new).unwrap();
+    }
+
+    #[test]
+    fn an_update_after_a_killed_one_keeps_the_only_copy() {
+        let tmp = std::env::temp_dir().join(format!("acmm-old-{}", unique_suffix()));
+        let root = tmp.join("mod");
+        std::fs::create_dir_all(root.join(".old/romfs")).unwrap();
+        std::fs::write(root.join(".old/romfs/a.bin"), b"only copy").unwrap();
+        // The next update fails too: its source is gone.
+        let gone = Candidate { label: "x".into(), romfs: Some(tmp.join("gone")), exefs: None, cheats: None, loose_data: None };
+        assert!(replace_content(&gone, &root).is_err());
+        assert_eq!(std::fs::read(root.join("romfs/a.bin")).unwrap(), b"only copy");
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
