@@ -114,11 +114,14 @@ fn install(path: Option<&String>) -> anyhow::Result<()> {
 }
 
 fn merge(profile: Option<&String>) -> anyhow::Result<()> {
-    let settings = config::Settings::load();
+    let mut settings = config::Settings::load();
     let romfs = settings.romfs.clone().ok_or_else(|| anyhow::anyhow!("set the game dump folder in the GUI first"))?;
     let output = settings.merged_output().ok_or_else(|| anyhow::anyhow!("set the output folder in the GUI first"))?;
     let profile = profile.cloned().unwrap_or(settings.current_profile.clone());
-    let mods: Vec<_> = library_in_profile(&settings, &profile)?.into_iter().filter(|(_, e)| *e).map(|(m, _)| m).collect();
+    let library = library_in_profile(&settings, &profile)?;
+    let order = library.iter().map(|(m, enabled)| config::ProfileMod { id: m.id.clone(), enabled: *enabled }).collect();
+    let options = library.iter().map(|(m, _)| (m.id.clone(), m.meta.selection())).collect();
+    let mods: Vec<_> = library.into_iter().filter(|(_, e)| *e).map(|(m, _)| m).collect();
     let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
 
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -129,6 +132,7 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
         acmm_core::perf::generate(&settings.perf, config::atmosphere_root(&output).is_some(), &mut |s| println!("{s}"))?
     };
     let stamps = mods.iter().map(|m| m.meta.stamp(&m.id)).collect();
+    settings.applied_output = Some(output.clone());
     let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
@@ -145,10 +149,20 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     }
     let _ = handle.join();
     anyhow::ensure!(ok, "merge failed");
-    // So the app knows which mods the output holds.
+    // The same steps as the app's Apply, so it knows what the output holds.
+    if settings.target_mode == Some(config::TargetMode::Recomp)
+        && let Some(root) = &settings.recomp_dir
+        && let Err(e) = acmm_core::recomp::sync_ini_mods(root, &settings.merged_name)
+    {
+        eprintln!("warning: could not update Cataclysm Era's settings: {e:#}");
+    }
     let mut profiles = config::Profiles::load();
+    profiles.applied.insert(profile.clone(), order);
+    profiles.applied_selection.insert(profile, options);
     profiles.output = Some(stamps);
-    profiles.save()
+    profiles.save()?;
+    settings.applied_perf = Some(settings.perf.clone());
+    settings.save()
 }
 
 fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
