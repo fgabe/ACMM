@@ -43,7 +43,12 @@ pub fn run(args: &[String]) -> i32 {
         )),
         "list" => list(),
         "install" => install(args.get(1)),
-        "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),
+        // Anything else is a mistake that would merge the wrong profile.
+        "merge" => match &args[1..] {
+            [] => merge(None),
+            [flag, name] if flag == "--profile" => merge(Some(name)),
+            _ => Err(anyhow::anyhow!("usage: acmm merge [--profile NAME]")),
+        },
         "check-dump" => check_dump(args.get(1)),
         "check" => check(),
         "package" => package(&args[1..]),
