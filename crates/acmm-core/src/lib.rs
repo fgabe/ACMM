@@ -15,4 +15,5 @@ pub mod perf;
 pub mod rdb;
 pub mod recomp;
 pub mod share;
+pub mod update;
 pub mod video;

@@ -11,7 +11,7 @@ use std::time::Duration;
 pub const GAME_ID: u64 = 8483;
 const API: &str = "https://gamebanana.com/apiv11";
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(120)))

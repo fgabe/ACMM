@@ -25,6 +25,10 @@
     <img src={icon} width="56" height="56" alt="" class="mark" />
     <div>
       <div class="name">ACMM <span class="version mono">{snap?.version}</span></div>
+      {#if snap?.new_version}
+        {@const newer = snap.new_version}
+        <a href={newer.url} onclick={(e) => { e.preventDefault(); act.openLink(newer.url); }}>Version {newer.version} is out</a>
+      {/if}
       <div class="muted">Age of Calamity Mod Manager: installs, orders and merges mods for Hyrule Warriors: Age of Calamity on Switch emulators and consoles.</div>
     </div>
   </div>

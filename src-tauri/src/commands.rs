@@ -50,6 +50,7 @@ struct Inner {
     next_token: u64,
     merging: bool,
     log: Vec<LogLine>,
+    new_version: Option<acmm_core::update::NewVersion>,
     /// Unreadable files the user hasn't been told about yet.
     problems: Vec<String>,
 }
@@ -181,6 +182,8 @@ pub struct Snapshot {
     recomp: Option<acmm_core::recomp::RebuildStatus>,
     app_dir: PathBuf,
     version: &'static str,
+    /// A newer ACMM release, once the check at start has found one.
+    new_version: Option<acmm_core::update::NewVersion>,
 }
 
 #[tauri::command]
@@ -285,6 +288,7 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         recomp,
         app_dir: config::app_dir(),
         version: env!("CARGO_PKG_VERSION"),
+        new_version: s.new_version.clone(),
     }
 }
 
@@ -871,6 +875,17 @@ pub async fn gb_list(app: AppHandle, sort: gb::Sort) -> CmdResult<Vec<GbRow>> {
 
 /// Background update check at startup.
 pub fn start_update_check(app: AppHandle) {
+    let for_app = app.clone();
+    std::thread::spawn(move || match acmm_core::update::check(env!("CARGO_PKG_VERSION")) {
+        Ok(Some(new)) => {
+            log(&for_app, Level::Info, format!("ACMM {} is available: {}", new.version, new.url));
+            for_app.state::<AppState>().lock().new_version = Some(new);
+            changed(&for_app);
+        }
+        Ok(None) => {}
+        // Being offline isn't worth bothering anyone about.
+        Err(e) => crate::report::append("info", &format!("Couldn't check for a new ACMM: {e:#}")),
+    });
     std::thread::spawn(move || {
         let has_links = app.state::<AppState>().lock().library.iter().any(|m| m.meta.gamebanana.is_some());
         if !has_links {

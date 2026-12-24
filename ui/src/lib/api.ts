@@ -97,6 +97,7 @@ export type Snapshot = {
   recomp: RebuildStatus | null;
   app_dir: string;
   version: string;
+  new_version: { version: string; url: string } | null;
 };
 
 export type ModMeta = {

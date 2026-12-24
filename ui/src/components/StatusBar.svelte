@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { openLink } from '../lib/actions';
   import { store } from '../lib/store.svelte';
 
   const enabled = $derived(store.mods.filter((m) => m.enabled).length);
+  const newer = $derived(store.snap?.new_version);
   const updates = $derived(store.mods.filter((m) => m.update).length);
 </script>
 
@@ -13,11 +15,14 @@
     </span>
     <span class="truncate">{store.progress.message}</span>
   {:else}
-    <span>{enabled} of {store.mods.length} mods enabled</span>
+    <span class="count">{enabled} of {store.mods.length} mods enabled</span>
     <span class="truncate">Output: {store.snap?.merged_output ?? 'not set'}</span>
   {/if}
   {#if updates}
     <button class="upd" onclick={() => (store.view = 'browse')}>GameBanana: {updates} update{updates === 1 ? '' : 's'}</button>
+  {/if}
+  {#if newer}
+    <button class="upd" title="Open the download page" onclick={() => openLink(newer.url)}>ACMM {newer.version} is out</button>
   {/if}
   <span class="right">
     {#if store.view === 'mods'}<!-- The Mods view shows this next to Apply. -->{:else if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
@@ -44,6 +49,9 @@
     margin-left: auto;
     white-space: nowrap;
     color: var(--muted);
+  }
+  .count {
+    white-space: nowrap;
   }
   .link {
     border: 0;
