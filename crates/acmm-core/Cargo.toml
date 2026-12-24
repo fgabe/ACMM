@@ -2,6 +2,7 @@
 name = "acmm-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "RDB merging and mod library for Hyrule Warriors: Age of Calamity"
 
 [dependencies]

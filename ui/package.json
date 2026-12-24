@@ -1,7 +1,8 @@
 {
   "name": "acmm-ui",
   "private": true,
-  "version": "0.2.6-alpha",
+  "version": "0.2.7-alpha",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

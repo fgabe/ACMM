@@ -1,5 +1,5 @@
-//! KTID handling. The hash function is taken from Raytwo's rdb_tool
-//! (https://github.com/Raytwo/rdb_tool), via SolidLink95's AoC merger fork.
+//! KTID handling. Raytwo worked out how the game hashes names
+//! (https://github.com/Raytwo/rdb_tool).
 
 use std::fmt;
 use std::path::Path;
@@ -45,24 +45,13 @@ impl Ktid {
         if stem.is_empty() {
             return None;
         }
-        Some(Ktid(ktid_hash(format!("R_{ext}［{stem}］"), 31)))
+        Some(Ktid(ktid_hash(&format!("R_{ext}［{stem}］"))))
     }
 }
 
-pub fn ktid_hash<T: AsRef<[u8]>>(text: T, mut key: i32) -> u32 {
-    let bytes = text.as_ref();
-    if bytes.is_empty() {
-        return 0;
-    }
-
-    let mut iv = bytes[0] as i32 * 31;
-
-    for cur_char in &bytes[1..] {
-        iv = iv.wrapping_add(31i32.wrapping_mul(key.wrapping_mul((*cur_char as i8) as i32)));
-        key = key.wrapping_mul(31);
-    }
-
-    iv as u32
+/// The game's name hash: the sum of `byte[i] * 31^(i + 1)`, bytes signed, wrapping at 32 bits.
+fn ktid_hash(text: &str) -> u32 {
+    text.bytes().rev().fold(0u32, |hash, b| hash.wrapping_add(b as i8 as u32).wrapping_mul(31))
 }
 
 #[cfg(test)]
@@ -76,6 +65,12 @@ mod tests {
         assert_eq!(k.external_file_name(), "0x1a2b3c4d.file");
         assert_eq!(Ktid::from_file_name(Path::new("0x1a2b3c4d.g1t")), Some(Ktid(0x1a2b3c4d)));
         assert_eq!(Ktid::from_file_name(Path::new("1a2b3c4d.file")), Some(Ktid(0x1a2b3c4d)));
+    }
+
+    #[test]
+    fn hashes_names_like_the_game() {
+        assert_eq!(Ktid::from_asset_name(Path::new("foo.g1t")), Some(Ktid(0x97b29f1b)));
+        assert_eq!(Ktid::from_asset_name(Path::new("リンク_body.g1m")), Some(Ktid(0xaa9fe5e2)));
     }
 
     #[test]

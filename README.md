@@ -169,3 +169,7 @@ attaches them to a release when a `v*` tag is pushed.
   ([FPS](https://gamebanana.com/mods/505372), [resolution and graphics](https://gamebanana.com/mods/505375),
   [21:9](https://gamebanana.com/mods/505373)); the panel downloads them from GameBanana rather than shipping them
 - TKMM / UKMM for the interface ideas
+
+## License
+
+[GPL-3.0](LICENSE). You can use, change and share ACMM; if you share a changed version, share its source too.
