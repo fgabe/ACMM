@@ -5,10 +5,11 @@
   import { store } from '../lib/store.svelte';
 
   let step = $state<'pick' | 'emu-note'>('pick');
-  let recomps = $state<RecompInstall[]>([]);
+  let recomps = $state<RecompInstall[] | null>(null); // null until the search is done
+  const found = $derived(recomps?.[0]);
 
   $effect(() => {
-    api.detectRecomps().then((r) => (recomps = r)).catch(() => {});
+    api.detectRecomps().then((r) => (recomps = r)).catch(() => (recomps = []));
   });
 
   async function chooseRecomp(path?: string) {
@@ -27,6 +28,40 @@
   }
 </script>
 
+{#snippet era()}
+  <div class="choice">
+    <div class="choice-head">
+      <strong>Cataclysm Era (PC Recomp)</strong>
+      {#if found}<span class="tag">Recommended</span>{/if}
+    </div>
+    <p class="muted">Native PC port with built-in 60+ FPS, resolution scaling, and graphics options. ACMM merges your mods, syncs <span class="mono">cataclysmera.ini</span>, and triggers code rebuilds when needed.</p>
+    <div class="actions">
+      {#if found}
+        <button class="btn primary" onclick={() => chooseRecomp(found.root)}>
+          <Icon name="play" size={14} />Use {found.root.split(/[\\/]/).pop() || 'Cataclysm Era'}
+        </button>
+        <button class="btn" onclick={() => chooseRecomp()}>Choose other folder…</button>
+      {:else}
+        <button class="btn" onclick={() => chooseRecomp()}>
+          <Icon name="folder" size={14} />Select Cataclysm Era folder…
+        </button>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet emulator()}
+  <div class="choice">
+    <div class="choice-head">
+      <strong>Switch Emulator or Real Switch</strong>
+    </div>
+    <p class="muted">For Ryujinx, Eden, Citron, yuzu forks, or an Atmosphere SD card. Includes the GameBanana Performance patches panel.</p>
+    <div class="actions">
+      <button class="btn" class:primary={!found} onclick={() => (step = 'emu-note')}>Continue with Emulator / Switch</button>
+    </div>
+  </div>
+{/snippet}
+
 <div class="backdrop">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
     <div class="head">
@@ -36,35 +71,7 @@
 
     {#if step === 'pick'}
       <div class="choices">
-        <div class="choice">
-          <div class="choice-head">
-            <strong>Cataclysm Era (PC Recomp)</strong>
-            <span class="tag">Recommended</span>
-          </div>
-          <p class="muted">Native PC port with built-in 60+ FPS, resolution scaling, and graphics options. ACMM merges your mods, syncs <span class="mono">cataclysmera.ini</span>, and triggers code rebuilds when needed.</p>
-          <div class="actions">
-            {#if recomps.length > 0}
-              <button class="btn primary" onclick={() => chooseRecomp(recomps[0].root)}>
-                <Icon name="play" size={14} />Use {recomps[0].root.split(/[\\/]/).pop() || 'Cataclysm Era'}
-              </button>
-              <button class="btn" onclick={() => chooseRecomp()}>Choose other folder…</button>
-            {:else}
-              <button class="btn primary" onclick={() => chooseRecomp()}>
-                <Icon name="folder" size={14} />Select Cataclysm Era folder…
-              </button>
-            {/if}
-          </div>
-        </div>
-
-        <div class="choice">
-          <div class="choice-head">
-            <strong>Switch Emulator or Real Switch</strong>
-          </div>
-          <p class="muted">For Ryujinx, Eden, Citron, yuzu forks, or an Atmosphere SD card. Includes the GameBanana Performance patches panel.</p>
-          <div class="actions">
-            <button class="btn" onclick={() => (step = 'emu-note')}>Continue with Emulator / Switch</button>
-          </div>
-        </div>
+        {#if found}{@render era()}{@render emulator()}{:else if recomps}{@render emulator()}{@render era()}{/if}
       </div>
     {:else}
       <div class="disclaimer">
@@ -72,9 +79,11 @@
         <p class="muted">
           The community 60 FPS and graphics <span class="mono">.pchtxt</span> patches on GameBanana have known issues on Switch emulators (frame-pacing quirks, crashes in some scenes, and heavy CPU/GPU overhead).
         </p>
-        <p class="muted">
-          If you want a smoother native PC experience, <strong>Cataclysm Era</strong> (the static recompilation) may be worth a look.
-        </p>
+        {#if found}
+          <p class="muted">
+            If you want a smoother native PC experience, <strong>Cataclysm Era</strong> (the static recompilation) may be worth a look.
+          </p>
+        {/if}
       </div>
       <div class="foot">
         <button class="btn" onclick={() => (step = 'pick')}>Back</button>
