@@ -6,7 +6,7 @@
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
-  import emblem from '../assets/emblem.webp';
+  import emblem from '../assets/emblem.svg';
   import Lightbox from '../components/Lightbox.svelte';
   import ModArt from '../components/ModArt.svelte';
   import Resizer from '../components/Resizer.svelte';
@@ -633,7 +633,7 @@
   <section class="list" aria-label="Load order">
     {#if store.mods.length === 0}
       <div class="empty">
-        <img src={emblem} alt="" width="150" height="150" class="empty-emblem" />
+        <img src={emblem} alt="" width="150" height="150" />
         <h2>No mods yet</h2>
         <p>Drop a .zip, .7z or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
         <div class="row-btns">
@@ -808,10 +808,6 @@
     margin: auto;
     width: min(60%, 460px);
     opacity: 0.35;
-    mask: radial-gradient(circle closest-side, #000 76%, transparent 84%);
-  }
-  .empty-emblem {
-    mask: radial-gradient(circle closest-side, #000 76%, transparent 84%);
   }
   .showcase {
     flex: 1;

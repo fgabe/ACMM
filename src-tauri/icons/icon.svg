@@ -1,32 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#252529"/>
-      <stop offset="100%" stop-color="#17171a"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#e85b8a"/>
-      <stop offset="100%" stop-color="#c43466"/>
-    </linearGradient>
-  </defs>
-
-  <!-- App squircle -->
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#38383f" stroke-width="14"/>
-
-  <!-- Merging mod layers (bottom stacked chevrons) -->
-  <path d="M256 692 L512 820 L768 692" fill="none" stroke="#5c5c66" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M256 588 L512 716 L768 588" fill="none" stroke="#a1a1aa" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Sheikah / Malice eye crest (top) -->
-  <path d="M512 204 L602 278" fill="none" stroke="url(#accent)" stroke-width="34" stroke-linecap="round"/>
-  <path d="M512 204 L422 278" fill="none" stroke="url(#accent)" stroke-width="34" stroke-linecap="round"/>
-  <path d="M512 184 L512 246" fill="none" stroke="url(#accent)" stroke-width="34" stroke-linecap="round"/>
-
-  <!-- Eye / diamond frame -->
-  <path d="M244 416 C324 316 414 274 512 274 C610 274 700 316 780 416 C700 516 610 558 512 558 C414 558 324 516 244 416 Z" fill="#17171a" stroke="url(#accent)" stroke-width="48" stroke-linejoin="round"/>
-
-  <!-- Pupil -->
-  <circle cx="512" cy="416" r="66" fill="url(#accent)"/>
-  <circle cx="512" cy="416" r="24" fill="#ededef"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#121216"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#2a2a33" stroke-width="12"/>
+  <path d="M512 196 C382 330 296 432 296 556 a216 216 0 0 0 432 0 C728 432 642 330 512 196 Z" fill="none" stroke="#ff4f8b" stroke-width="56" stroke-linejoin="round"/>
+  <circle cx="512" cy="566" r="84" fill="#ff4f8b"/>
 </svg>

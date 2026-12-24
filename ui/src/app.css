@@ -62,7 +62,7 @@
 }
 
 /* --accent marks what's selected or on; --action is the one button to press (same colour unless set).
-   Malice is the app icon: bronze, with the red eye for the action. */
+   Malice is bronze, with red for the action. */
 :root[data-theme], .on-art { --action: var(--accent); --on-action: var(--on-accent); }
 :root[data-theme='dark'][data-accent='malice'], :root[data-accent='malice'] .on-art { --accent: #e0b25c; --on-accent: #17130a; --action: #c0213f; --on-action: #ffffff; }
 :root[data-theme='dark'][data-accent='ancient'], :root[data-accent='ancient'] .on-art { --accent: #e0862c; --on-accent: #1c0d00; }
