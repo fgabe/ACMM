@@ -256,8 +256,8 @@ pub fn content_keys(c: &ModContents) -> BTreeSet<String> {
 /// [`content_keys`] of a candidate that hasn't been installed yet.
 pub fn candidate_keys(c: &Candidate) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
-    let mut walk = |root: &Path, prefix: &str, loose: bool| {
-        for e in WalkDir::new(root).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+    let mut add = |root: &Path, prefix: &str, loose: bool| {
+        for e in walk(WalkDir::new(root)).filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
             let Ok(rel) = e.path().strip_prefix(root) else { continue };
             let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
             let is_asset = loose || (prefix == "romfs" && parts.len() == 3 && parts[0] == "asset" && (parts[1] == "data" || parts[1] == "patch"));
@@ -270,11 +270,11 @@ pub fn candidate_keys(c: &Candidate) -> BTreeSet<String> {
     };
     for (root, prefix) in [(&c.romfs, "romfs"), (&c.exefs, "exefs"), (&c.cheats, "cheats")] {
         if let Some(r) = root {
-            walk(r, prefix, false);
+            add(r, prefix, false);
         }
     }
     if let Some(l) = &c.loose_data {
-        walk(l, "romfs", true);
+        add(l, "romfs", true);
     }
     keys
 }
@@ -371,9 +371,18 @@ fn eq_ic(c: &Component, name: &str) -> bool {
     c.as_os_str().to_string_lossy().eq_ignore_ascii_case(name)
 }
 
+/// Everything under a folder except what macOS adds to zips: `__MACOSX` mirrors the whole mod
+/// with tiny `._name` files that would pass for its own.
+fn walk(w: WalkDir) -> walkdir::FilterEntry<walkdir::IntoIter, fn(&walkdir::DirEntry) -> bool> {
+    w.into_iter().filter_entry(|e| {
+        let name = e.file_name().to_string_lossy();
+        e.depth() == 0 || !(name == "__MACOSX" || name == ".DS_Store" || name.starts_with("._"))
+    })
+}
+
 pub fn scan_mod(dir: &Path) -> ModContents {
     let mut c = ModContents::default();
-    for entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+    for entry in walk(WalkDir::new(dir)).filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -761,7 +770,7 @@ fn find_candidates(root: &Path) -> Vec<Candidate> {
         return out;
     }
 
-    let mut walker = WalkDir::new(root).max_depth(8).into_iter();
+    let mut walker = walk(WalkDir::new(root).max_depth(8));
     while let Some(Ok(entry)) = walker.next() {
         if !entry.file_type().is_dir() {
             continue;
@@ -799,9 +808,7 @@ fn find_candidates(root: &Path) -> Vec<Candidate> {
 }
 
 fn find_preview(root: &Path) -> Option<PathBuf> {
-    let mut images: Vec<PathBuf> = WalkDir::new(root)
-        .max_depth(6)
-        .into_iter()
+    let mut images: Vec<PathBuf> = walk(WalkDir::new(root).max_depth(6))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter(|e| !e.path().components().any(|c| eq_ic(&c, "romfs") || eq_ic(&c, "exefs")))
@@ -820,9 +827,7 @@ fn find_preview(root: &Path) -> Option<PathBuf> {
 }
 
 fn find_readme(root: &Path) -> Option<String> {
-    let path = WalkDir::new(root)
-        .max_depth(3)
-        .into_iter()
+    let path = walk(WalkDir::new(root).max_depth(3))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
@@ -882,7 +887,7 @@ fn extract_rar(src: &Path, dest: &Path) -> Result<()> {
 }
 
 pub fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
-    for entry in WalkDir::new(src) {
+    for entry in walk(WalkDir::new(src)) {
         let entry = entry?;
         let rel = entry.path().strip_prefix(src)?;
         let target = dest.join(rel);
@@ -1057,6 +1062,26 @@ mod tests {
         let gone = Candidate { label: "x".into(), romfs: Some(tmp.join("gone")), exefs: None, cheats: None, loose_data: None };
         assert!(replace_content(&gone, &root).is_err());
         assert_eq!(std::fs::read(root.join("romfs/a.bin")).unwrap(), b"only copy");
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn files_macos_adds_are_not_the_mod() {
+        let tmp = std::env::temp_dir().join(format!("acmm-mac-{}", unique_suffix()));
+        for (f, data) in [("__MACOSX/Mod/romfs/asset/._X.rdb", "junk"), ("Mod/romfs/asset/X.rdb", "real"), ("Mod/romfs/asset/._X.rdb", "junk"), ("Mod/romfs/.DS_Store", "junk")] {
+            let p = tmp.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, data).unwrap();
+        }
+        let prep = prepare_install(&tmp).unwrap();
+        assert_eq!(prep.candidates.len(), 1);
+        let id = commit_install(&prep, &[0], prep.meta.clone(), InstallTarget::New, None).unwrap();
+        let m = load_one(&id).unwrap();
+        assert_eq!((m.contents.rdbs.keys().map(String::as_str).collect::<Vec<_>>(), m.contents.files.len()), (vec!["X.rdb"], 0));
+        // Installed by an older ACMM: ignored too.
+        std::fs::write(m.dir.join("romfs/asset/._Y.rdb"), "junk").unwrap();
+        assert_eq!(scan_mod(&m.dir).rdbs.len(), 1);
+        remove_mod(&m).unwrap();
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
