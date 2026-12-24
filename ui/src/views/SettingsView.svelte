@@ -57,8 +57,10 @@
     const k = await open({ title: 'Choose prod.keys', filters: [{ name: 'Keys', extensions: ['keys'] }] });
     if (k) keysPath = k;
   }
+  // A string, so other changes don't reset what's being typed.
+  const savedName = $derived(s?.merged_name ?? '');
   $effect(() => {
-    if (s) mergedName = s.merged_name;
+    mergedName = savedName;
   });
 
   async function pickRomfs(path?: string) {

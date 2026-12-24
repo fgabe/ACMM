@@ -101,6 +101,7 @@ class Store {
     if (screenHeight > 0 && this.snap?.settings.screen_height !== screenHeight) api.updateSettings({ screen_height: screenHeight }).catch(() => {});
 
     await listen('state-changed', () => this.refresh());
+    await this.refresh(); // For anything that changed before we were listening.
     await listen<LogLine>('log', (e) => {
       this.log.push(e.payload);
       if (this.log.length > 3000) this.log.splice(0, 500);
@@ -164,7 +165,7 @@ class Store {
   toast(kind: Toast['kind'], text: string) {
     const id = ++this.toastId;
     this.toasts.push({ id, kind, text });
-    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 8000 : 4500);
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'ok' ? 4500 : 8000);
   }
 
   confirm(title: string, body: string, confirm = 'Confirm', danger = false, cancel = 'Cancel'): Promise<boolean> {
@@ -232,6 +233,7 @@ class Store {
       this.installBusy--;
       this.download = null;
     }
+    if (!this.install) this.pump(); // Files dropped meanwhile.
   }
 
   get installing() {

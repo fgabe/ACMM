@@ -33,14 +33,17 @@
   const busy = $derived(store.installBusy > 0 || !!store.install);
 
   async function loadList() {
+    const wanted = sort;
     listError = null;
     rows = null;
     try {
-      rows = await api.gbList(sort);
+      const list = await api.gbList(wanted);
+      if (wanted !== sort) return; // Another order was picked meanwhile.
+      rows = list;
       const first = rows.find((r) => !(store.isRecomp && PERF_SOURCE_MODS.includes(r.id)));
       if (selectedId === null && first) selectedId = first.id;
     } catch (e) {
-      listError = String(e);
+      if (wanted === sort) listError = String(e);
     }
   }
 

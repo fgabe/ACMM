@@ -52,7 +52,9 @@ export async function deleteProfile() {
 }
 
 export async function setAllEnabled(enabled: boolean) {
-  for (const m of store.mods) if (m.enabled !== enabled) await api.setEnabled(m.id, enabled);
+  await store.run(async () => {
+    for (const m of store.mods) if (m.enabled !== enabled) await api.setEnabled(m.id, enabled);
+  });
 }
 
 export async function clearOutput() {

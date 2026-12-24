@@ -71,11 +71,10 @@
   let customW = $state('1920');
   let customH = $state('1080');
 
+  // A string, so other changes don't reset what's being typed.
+  const savedRes = $derived(perf?.resolution?.join('x') ?? '');
   $effect(() => {
-    if (perf?.resolution) {
-      customW = String(perf.resolution[0]);
-      customH = String(perf.resolution[1]);
-    }
+    if (savedRes) [customW, customH] = savedRes.split('x');
   });
 
   const isWide = $derived(!!perf?.resolution && perf.resolution[0] / perf.resolution[1] > 2.1);

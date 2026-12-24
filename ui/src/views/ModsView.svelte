@@ -180,10 +180,11 @@
     if (target.closest('input, textarea, select, .menubar') || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     if (e.key === ' ' && target.closest('button:not(.name), a')) return;
     const pos = store.mods.findIndex((m) => m.id === sel.id);
+    const at = visible.findIndex(({ m }) => m.id === sel.id); // The arrows skip what the search hides.
     if (e.altKey && e.key === 'ArrowUp') move(sel.id, pos - 1);
     else if (e.altKey && e.key === 'ArrowDown') move(sel.id, pos + 1);
-    else if (e.key === 'ArrowUp' && pos > 0) store.selectedId = store.mods[pos - 1].id;
-    else if (e.key === 'ArrowDown' && pos < store.mods.length - 1) store.selectedId = store.mods[pos + 1].id;
+    else if (e.key === 'ArrowUp' && at > 0) store.selectedId = visible[at - 1].m.id;
+    else if (e.key === 'ArrowDown' && at < visible.length - 1) store.selectedId = visible[at + 1].m.id;
     else if (e.key === ' ') toggle(sel.id, !sel.enabled);
     else if (e.key === 'Delete') act.removeMod(sel.id);
     else return;
@@ -193,8 +194,8 @@
   async function saveEdit() {
     if (!sel || !editing) return;
     const meta = editing;
-    await store.run(() => api.updateMeta(sel.id, meta), 'Saved');
-    editing = null;
+    // Failed: keep what was typed.
+    if ((await store.run(() => api.updateMeta(sel.id, meta), 'Saved')) !== undefined) editing = null;
   }
 
   const isGb = $derived(sel?.gb_id != null);

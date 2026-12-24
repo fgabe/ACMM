@@ -38,7 +38,7 @@
     return { kind: 'replace', id: targetId, option: replaceIdx };
   }
 
-  const canInstall = $derived(!!install && chosen.length > 0 && (kind !== 'new' ? !!targetId : !!install.meta.name.trim()));
+  const canInstall = $derived(!!install && chosen.length > 0 && (kind === 'replace' ? replaceIdx < targetOptions.length : kind === 'add_option' ? !!targetId : !!install.meta.name.trim()));
 
   function closeConfirm(ok: boolean) {
     const r = store.confirmReq;
@@ -72,7 +72,7 @@
           {/each}
         </div>
         <div class="row-links">
-          <button class="link" onclick={() => (chosen = install.options.map((_, i) => i))}>Select all</button>
+          <button class="link" onclick={() => install.options.forEach((_, i) => toggleChoice(i, true))}>Select all</button>
           <button class="link" onclick={() => (chosen = [])}>None</button>
           {#if chosen.length > 1}<span class="muted">· installs as one mod with {chosen.length} options</span>{/if}
         </div>
