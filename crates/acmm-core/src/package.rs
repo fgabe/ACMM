@@ -107,9 +107,13 @@ pub fn package(m: &InstalledMod, out_dir: &Path, standalone_from: Option<&Path>)
     if m.meta.options.is_empty() {
         add_contents(&mut zip, &name, &m.contents)?;
     } else {
+        let mut used = std::collections::HashSet::new();
         for opt in &m.meta.options {
             let c = scan_mod(&m.dir.join("options").join(&opt.dir));
-            add_contents(&mut zip, &format!("{name}/{}", safe_name(&opt.label)), &c)?;
+            let label = safe_name(&opt.label);
+            // Windows sees names that differ only in case as the same.
+            let folder = (1..).map(|n| if n == 1 { label.clone() } else { format!("{label} ({n})") }).find(|f| used.insert(f.to_lowercase())).unwrap_or(label.clone());
+            add_contents(&mut zip, &format!("{name}/{folder}"), &c)?;
         }
     }
 
@@ -174,6 +178,11 @@ mod tests {
         meta.category = "Graphics".into();
         let id = commit_install(&prep, &[0, 1], meta, InstallTarget::New, None).unwrap();
         let m = load_library().into_iter().find(|m| m.id == id).unwrap();
+
+        let mut same_names = m.clone();
+        same_names.meta.options.iter_mut().for_each(|o| o.label = "Red".into());
+        let twins = package(&same_names, &tmp.join("twins"), None).unwrap();
+        assert_eq!(prepare_install(&twins.zip).unwrap().candidates.len(), 2, "variants with the same name both make it");
 
         let report = package(&m, &tmp.join("out"), None).unwrap();
         assert!(report.zip.ends_with("Res Mod.zip"));
