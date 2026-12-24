@@ -190,12 +190,32 @@ impl Profiles {
 
     pub fn load() -> Self {
         let mut p: Self = read_or_set_aside(&Self::path(), "Your profiles couldn't be read, so there's one new profile with every mod on.").unwrap_or_default();
-        p.profiles.entry(DEFAULT_PROFILE.into()).or_default();
+        // Only when there are none: a "Default" the user renamed or deleted stays gone.
+        if p.profiles.is_empty() {
+            p.profiles.insert(DEFAULT_PROFILE.into(), Vec::new());
+        }
         p
     }
 
     pub fn save(&self) -> Result<()> {
         write_json(&Self::path(), self)
+    }
+
+    /// Take a profile out, with what it looked like when last applied.
+    pub fn remove(&mut self, name: &str) -> Option<Vec<ProfileMod>> {
+        self.applied.remove(name);
+        self.applied_selection.remove(name);
+        self.profiles.remove(name)
+    }
+
+    /// Returns false when there's no profile named `old`.
+    pub fn rename(&mut self, old: &str, new: &str) -> bool {
+        let (applied, selection) = (self.applied.get(old).cloned(), self.applied_selection.get(old).cloned());
+        let Some(list) = self.remove(old) else { return false };
+        self.profiles.insert(new.into(), list);
+        self.applied.extend(applied.map(|a| (new.to_string(), a)));
+        self.applied_selection.extend(selection.map(|s| (new.to_string(), s)));
+        true
     }
 
     /// How many mods differ between a profile and its last applied state.
@@ -369,6 +389,19 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_and_removing_a_profile_take_its_applied_state_along() {
+        let mut p = Profiles::default();
+        p.profiles.insert("A".into(), vec![ProfileMod { id: "m".into(), enabled: true }]);
+        p.applied = p.profiles.clone();
+        p.applied_selection.insert("A".into(), BTreeMap::from([("m".into(), "1080p".into())]));
+        assert!(p.rename("A", "B") && !p.rename("A", "C"));
+        assert_eq!((p.profiles.len(), p.pending("B")), (1, 0));
+        assert_eq!(p.applied_selection["B"]["m"], "1080p");
+        p.remove("B");
+        assert!(p.profiles.is_empty() && p.applied.is_empty() && p.applied_selection.is_empty());
+    }
 
     #[test]
     fn an_unreadable_file_is_kept_and_reported() {

@@ -61,7 +61,7 @@ impl AppState {
     pub fn load() -> Self {
         let mut inner = Inner { settings: Settings::load(), profiles: Profiles::load(), ..Default::default() };
         if !inner.profiles.profiles.contains_key(&inner.settings.current_profile) {
-            inner.settings.current_profile = DEFAULT_PROFILE.into();
+            inner.settings.current_profile = inner.profiles.profiles.keys().next().cloned().unwrap_or(DEFAULT_PROFILE.into());
         }
         inner.reload_library();
         Self(Mutex::new(inner))
@@ -496,10 +496,8 @@ pub fn profile_rename(app: AppHandle, state: State<'_, AppState>, old: String, n
     if new.is_empty() || s.profiles.profiles.contains_key(&new) {
         return Err("That name is empty or already used".into());
     }
-    let list = s.profiles.profiles.remove(&old).ok_or("profile not found")?;
-    s.profiles.profiles.insert(new.clone(), list);
-    if let Some(a) = s.profiles.applied.remove(&old) {
-        s.profiles.applied.insert(new.clone(), a);
+    if !s.profiles.rename(&old, &new) {
+        return Err("profile not found".into());
     }
     if s.settings.current_profile == old {
         s.settings.current_profile = new;
@@ -516,8 +514,7 @@ pub fn profile_delete(app: AppHandle, state: State<'_, AppState>, name: String) 
     if s.profiles.profiles.len() <= 1 {
         return Err("Can't delete the last profile".into());
     }
-    s.profiles.profiles.remove(&name);
-    s.profiles.applied.remove(&name);
+    s.profiles.remove(&name);
     if s.settings.current_profile == name {
         s.settings.current_profile = s.profiles.profiles.keys().next().cloned().unwrap_or(DEFAULT_PROFILE.into());
     }
