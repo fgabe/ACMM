@@ -60,6 +60,12 @@ impl ModMeta {
     pub fn selection(&self) -> String {
         if self.parts { format!("parts-off:{}", self.parts_off.join(",")) } else { self.active_option.to_string() }
     }
+
+    /// Changes whenever this mod would merge differently: updated, or other options in use.
+    pub fn stamp(&self, id: &str) -> String {
+        let options: Vec<&str> = self.active_options().into_iter().map(|i| self.options[i].dir.as_str()).collect();
+        format!("{id}@{} {}", self.installed_at, options.join(","))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -141,6 +147,7 @@ impl InstalledMod {
         meta.parts_off.retain(|d| d != &dir);
         if !on {
             meta.parts_off.push(dir);
+            meta.parts_off.sort(); // The same choice always reads the same.
             ensure!(!meta.active_options().is_empty(), "keep at least one part on, or turn the whole mod off");
         }
         self.meta = meta;
@@ -901,6 +908,25 @@ fn unique_suffix() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stamp_follows_what_would_be_merged() {
+        let option = |dir: &str| ModOption { dir: dir.into(), ..Default::default() };
+        let mut meta = ModMeta { options: vec![option("a"), option("b")], ..Default::default() };
+        let mut seen = vec![meta.stamp("m")];
+        meta.active_option = 1;
+        seen.push(meta.stamp("m"));
+        meta.parts = true;
+        seen.push(meta.stamp("m"));
+        meta.options.push(option("c")); // A part added later is on.
+        seen.push(meta.stamp("m"));
+        meta.installed_at = 5;
+        seen.push(meta.stamp("m"));
+        seen.push(meta.stamp("n"));
+        assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), seen.len(), "{seen:?}");
+        meta.name = "Renamed".into();
+        assert_eq!(&meta.stamp("n"), seen.last().unwrap());
+    }
 
     #[test]
     fn tells_parts_from_variants() {

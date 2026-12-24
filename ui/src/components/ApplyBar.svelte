@@ -5,10 +5,7 @@
   import { store } from '../lib/store.svelte';
 
   const snap = $derived(store.snap);
-  const outputNeedsApply = $derived(
-    !!snap?.merged_output &&
-      (!snap.output_has_merge || (snap.settings.applied_output !== null && snap.settings.applied_output !== snap.merged_output)),
-  );
+  const outputNeedsApply = $derived(!!snap?.merged_output && (!snap.output_has_merge || snap.output_stale));
 </script>
 
 {#if snap?.merging}

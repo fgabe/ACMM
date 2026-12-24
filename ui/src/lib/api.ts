@@ -89,6 +89,7 @@ export type Snapshot = {
   settings: Settings;
   merged_output: string | null;
   output_has_merge: boolean;
+  output_stale: boolean;
   profiles: string[];
   mods: ModRow[];
   pending: number;

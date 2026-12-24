@@ -25,7 +25,7 @@
     <button class="upd" title="Open the download page" onclick={() => openLink(newer.url)}>ACMM {newer.version} is out</button>
   {/if}
   <span class="right">
-    {#if store.view === 'mods'}<!-- The Mods view shows this next to Apply. -->{:else if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_has_merge}Up to date{/if}
+    {#if store.view === 'mods'}<!-- The Mods view shows this next to Apply. -->{:else if store.snap?.merging}Applying…{:else if store.snap?.pending}{store.snap.pending} pending change{store.snap.pending === 1 ? '' : 's'}{:else if store.snap?.output_stale}Output not applied{:else if store.snap?.output_has_merge}Up to date{/if}
   </span>
   {#if store.snap?.settings.target_mode}
     <button class="link" title="What you're modding for. Change it in Settings" onclick={() => (store.view = 'settings')}>{store.isRecomp ? 'Cataclysm Era' : 'Emulator / Switch'}</button>

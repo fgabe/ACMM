@@ -173,6 +173,8 @@ pub struct IndexStatus {
 pub struct Snapshot {
     settings: Settings,
     merged_output: Option<PathBuf>,
+    /// The merge there isn't what the current profile would give (or the output folder changed).
+    output_stale: bool,
     output_has_merge: bool,
     profiles: Vec<String>,
     mods: Vec<ModRow>,
@@ -255,7 +257,10 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         }
         _ => None,
     };
+    let stamps = mod_stamps(&s.enabled_mods());
     Snapshot {
+        output_stale: s.settings.applied_output.as_ref().is_some_and(|o| Some(o) != merged_output.as_ref())
+            || s.profiles.output.as_ref().is_some_and(|o| *o != stamps),
         output_has_merge: merged_output.as_ref().is_some_and(|p| merger::is_merged_output(p)),
         merged_output,
         settings: s.settings.clone(),
@@ -1473,6 +1478,9 @@ pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) 
         if s.index_loading {
             return Err("Still reading the game files; try again in a moment.".into());
         }
+        if s.merging {
+            return Err("Wait for the merge to finish first".into());
+        }
         s.index_loading = true;
     }
     changed(&app);
@@ -1665,9 +1673,13 @@ struct MergeDone {
     warnings: usize,
 }
 
+fn mod_stamps(mods: &[&InstalledMod]) -> Vec<String> {
+    mods.iter().map(|m| m.meta.stamp(&m.id)).collect()
+}
+
 #[tauri::command]
 pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    let (romfs, output, mods, index, profile, order, perf, target_mode) = {
+    let ((options, stamps), romfs, output, mods, index, profile, order, perf, target_mode) = {
         let mut s = state.lock();
         if s.merging {
             return Err("A merge is already running".into());
@@ -1676,7 +1688,9 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
         let output = s.settings.merged_output().ok_or("Choose where to put the merged mod in Settings first.")?;
         let mods: Vec<InstalledMod> = s.enabled_mods().into_iter().cloned().collect();
         s.merging = true;
-        (romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone(), s.settings.perf.clone(), s.settings.target_mode)
+        let options: std::collections::BTreeMap<_, _> = s.library.iter().map(|m| (m.id.clone(), m.meta.selection())).collect();
+        let applied = (options, mod_stamps(&s.enabled_mods()));
+        (applied, romfs, output, mods, s.index.clone(), s.settings.current_profile.clone(), s.order().clone(), s.settings.perf.clone(), s.settings.target_mode)
     };
     changed(&app);
     let perf_applied = perf.clone();
@@ -1738,8 +1752,8 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                                 let line = s.push_log(line.0, line.1);
                                 let _ = app.emit("log", line);
                             }
-                            let options = s.library.iter().map(|m| (m.id.clone(), m.meta.selection())).collect();
-                            s.profiles.applied_selection.insert(profile.clone(), options);
+                            s.profiles.applied_selection.insert(profile.clone(), options.clone());
+                            s.profiles.output = Some(stamps.clone());
                             s.profiles.applied.insert(profile.clone(), order.clone());
                             s.settings.applied_perf = Some(perf_applied.clone());
                             s.settings.applied_output = s.settings.merged_output();
@@ -1770,7 +1784,13 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn clear_output(app: AppHandle, state: State<'_, AppState>) -> CmdResult<usize> {
-    let out = state.lock().settings.merged_output().ok_or("No output folder set")?;
+    let out = {
+        let s = state.lock();
+        if s.merging {
+            return Err("Wait for the merge to finish first".into());
+        }
+        s.settings.merged_output().ok_or("No output folder set")?
+    };
     let n = merger::clear_output(&out).map_err(|e| format!("{e:#}"))?.unwrap_or(0);
     {
         let mut s = state.lock();

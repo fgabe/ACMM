@@ -181,6 +181,10 @@ pub struct Profiles {
     /// last applied.
     #[serde(default)]
     pub applied_selection: BTreeMap<String, BTreeMap<String, String>>,
+    /// What the output holds, whichever profile it came from: the [`crate::mods::ModMeta::stamp`]
+    /// of each merged mod, in order. None when that's not known.
+    #[serde(default)]
+    pub output: Option<Vec<String>>,
 }
 
 impl Profiles {
