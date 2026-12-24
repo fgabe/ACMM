@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/acmm-core", "src-tauri"]
 
 [workspace.package]
-version = "0.2.5-alpha"
+version = "0.2.6-alpha"
 edition = "2024"
 
 [profile.release]
