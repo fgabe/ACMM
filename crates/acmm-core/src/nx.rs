@@ -26,7 +26,7 @@ pub struct Keys {
 
 fn hex_bytes<const N: usize>(s: &str) -> Option<[u8; N]> {
     let s = s.trim();
-    if s.len() != N * 2 {
+    if s.len() != N * 2 || !s.is_ascii() {
         return None;
     }
     let mut out = [0u8; N];
@@ -196,8 +196,8 @@ impl SubStorage {
 
 impl Storage for SubStorage {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
-        ensure!(offset + buf.len() as u64 <= self.size, "read past the end of a section");
-        self.inner.read_at(self.offset + offset, buf)
+        ensure!(offset.checked_add(buf.len() as u64).is_some_and(|end| end <= self.size), "read past the end of a section");
+        self.inner.read_at(self.offset.checked_add(offset).context("section out of range")?, buf)
     }
     fn size(&self) -> u64 {
         self.size
@@ -250,7 +250,7 @@ pub fn read_partition(s: &dyn Storage, base: u64) -> Result<Vec<PartEntry>> {
     };
     let count = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
     let strtab = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
-    ensure!(count < 10_000, "implausible partition entry count {count}");
+    ensure!(count < 10_000 && strtab < 16 << 20, "implausible partition table ({count} entries)");
     let mut table = vec![0u8; count * entry_size + strtab];
     s.read_at(base + 16, &mut table)?;
     let data_start = base + 16 + table.len() as u64;
@@ -261,8 +261,9 @@ pub fn read_partition(s: &dyn Storage, base: u64) -> Result<Vec<PartEntry>> {
         let off = u64::from_le_bytes(e[0..8].try_into().unwrap());
         let size = u64::from_le_bytes(e[8..16].try_into().unwrap());
         let name_off = u32::from_le_bytes(e[16..20].try_into().unwrap()) as usize;
-        let name_end = names[name_off..].iter().position(|&b| b == 0).map_or(names.len(), |n| name_off + n);
-        out.push(PartEntry { name: String::from_utf8_lossy(&names[name_off..name_end]).into_owned(), offset: data_start + off, size });
+        let name = names.get(name_off..).and_then(|n| n.split(|&b| b == 0).next()).context("corrupt partition table")?;
+        let offset = data_start.checked_add(off).context("corrupt partition table")?;
+        out.push(PartEntry { name: String::from_utf8_lossy(name).into_owned(), offset, size });
     }
     Ok(out)
 }
@@ -435,6 +436,7 @@ impl Nca {
         let pfs_off = u64::from_le_bytes(s.fs_header[0x8 + 0x38..0x8 + 0x40].try_into().unwrap());
         let entries = read_partition(&*st, pfs_off)?;
         let e = entries.iter().find(|e| e.name == name).with_context(|| format!("{name} not in ExeFS"))?;
+        ensure!(e.size <= st.size(), "{name} is larger than the ExeFS");
         let mut buf = vec![0u8; e.size as usize];
         st.read_at(e.offset, &mut buf)?;
         Ok(buf)
@@ -513,7 +515,7 @@ impl Storage for CtrExStorage {
             let i = self.subsections.partition_point(|s| s.offset <= pos).saturating_sub(1);
             let sub = self.subsections.get(i).context("patch read outside the subsection table")?;
             let sub_end = self.subsections.get(i + 1).map_or(self.raw.size(), |n| n.offset);
-            let n = ((sub_end - pos) as usize).min(buf.len() - done);
+            let n = (sub_end.checked_sub(pos).filter(|&n| n > 0).context("corrupt patch table")? as usize).min(buf.len() - done);
             let upper = ((self.secure_value as u64) << 32) | sub.generation as u64;
             let ctr = CtrStorage { raw: self.raw.clone(), cipher: self.cipher.clone(), upper, nca_offset: self.nca_offset };
             ctr.read_at(pos, &mut buf[done..done + n])?;
@@ -542,8 +544,8 @@ impl Storage for IndirectStorage {
             let i = self.relocations.partition_point(|r| r.virt <= pos).saturating_sub(1);
             let r = self.relocations.get(i).context("read outside the patch's relocation table")?;
             let end = self.relocations.get(i + 1).map_or(self.size, |n| n.virt);
-            let n = ((end - pos) as usize).min(buf.len() - done);
-            let phys = r.phys + (pos - r.virt);
+            let n = (end.checked_sub(pos).filter(|&n| n > 0).context("corrupt patch table")? as usize).min(buf.len() - done);
+            let phys = pos.checked_sub(r.virt).and_then(|n| n.checked_add(r.phys)).context("corrupt patch table")?;
             let src = if r.from_patch { &self.patch } else { &self.original };
             src.read_at(phys, &mut buf[done..done + n])?;
             done += n;
@@ -588,40 +590,48 @@ impl RomFs {
         Ok(Self { data, dir_meta, file_meta, file_data })
     }
 
-    fn u32_at(buf: &[u8], o: usize) -> u32 {
-        u32::from_le_bytes(buf[o..o + 4].try_into().unwrap())
+    fn u32_at(buf: &[u8], o: usize) -> Result<u32> {
+        let b = buf.get(o..o + 4).context("corrupt RomFS table")?;
+        Ok(u32::from_le_bytes(b.try_into().unwrap()))
     }
 
-    fn dir_name(&self, off: u32) -> String {
-        let o = off as usize;
-        let len = Self::u32_at(&self.dir_meta, o + 0x14) as usize;
-        String::from_utf8_lossy(&self.dir_meta[o + 0x18..o + 0x18 + len]).into_owned()
+    fn u64_at(buf: &[u8], o: usize) -> Result<u64> {
+        Ok(Self::u32_at(buf, o)? as u64 | (Self::u32_at(buf, o + 4)? as u64) << 32)
+    }
+
+    /// The name at `o`, whose length is stored just before it.
+    fn name_at(buf: &[u8], o: usize) -> Result<String> {
+        let len = Self::u32_at(buf, o - 4)? as usize;
+        Ok(String::from_utf8_lossy(buf.get(o..o + len).context("corrupt RomFS table")?).into_owned())
     }
 
     /// Files directly inside `path` (e.g. "asset").
     pub fn list(&self, path: &str) -> Result<Vec<RomFile>> {
-        let mut dir = 0u32;
+        let d = &self.dir_meta;
+        let mut dir = 0usize;
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            let mut child = Self::u32_at(&self.dir_meta, dir as usize + 8);
+            let mut child = Self::u32_at(d, dir + 8)?;
+            let mut seen = 0;
             loop {
                 ensure!(child != NONE, "folder {part} not in RomFS");
-                if self.dir_name(child) == part {
+                // Every entry takes at least 0x18 bytes; more steps than that is a loop.
+                seen += 1;
+                ensure!(seen <= d.len() / 0x18, "corrupt RomFS table");
+                if Self::name_at(d, child as usize + 0x18)? == part {
                     break;
                 }
-                child = Self::u32_at(&self.dir_meta, child as usize + 4);
+                child = Self::u32_at(d, child as usize + 4)?;
             }
-            dir = child;
+            dir = child as usize;
         }
+        let m = &self.file_meta;
         let mut out = Vec::new();
-        let mut f = Self::u32_at(&self.dir_meta, dir as usize + 0xC);
+        let mut f = Self::u32_at(d, dir + 0xC)?;
         while f != NONE {
+            ensure!(out.len() <= m.len() / 0x20, "corrupt RomFS table");
             let o = f as usize;
-            let m = &self.file_meta;
-            let offset = u64::from_le_bytes(m[o + 8..o + 16].try_into().unwrap());
-            let size = u64::from_le_bytes(m[o + 16..o + 24].try_into().unwrap());
-            let len = Self::u32_at(m, o + 0x1C) as usize;
-            out.push(RomFile { name: String::from_utf8_lossy(&m[o + 0x20..o + 0x20 + len]).into_owned(), offset, size });
-            f = Self::u32_at(m, o + 4);
+            out.push(RomFile { name: Self::name_at(m, o + 0x20)?, offset: Self::u64_at(m, o + 8)?, size: Self::u64_at(m, o + 16)? });
+            f = Self::u32_at(m, o + 4)?;
         }
         Ok(out)
     }
@@ -632,9 +642,11 @@ impl RomFs {
 
     /// `len` bytes at `offset` inside a file.
     pub fn read_range(&self, f: &RomFile, offset: u64, len: u64) -> Result<Vec<u8>> {
-        ensure!(offset + len <= f.size, "read past the end of {}", f.name);
+        ensure!(offset.checked_add(len).is_some_and(|end| end <= f.size), "read past the end of {}", f.name);
+        ensure!(len <= self.data.size(), "{} is larger than the game", f.name);
+        let start = self.file_data.checked_add(f.offset).and_then(|n| n.checked_add(offset)).context("corrupt RomFS table")?;
         let mut buf = vec![0u8; len as usize];
-        self.data.read_at(self.file_data + f.offset + offset, &mut buf)?;
+        self.data.read_at(start, &mut buf)?;
         Ok(buf)
     }
 }
@@ -724,7 +736,6 @@ impl GameFiles {
         Ok(nso[0x40..0x54].iter().map(|b| format!("{b:02X}")).collect())
     }
 
-    /// The display version ("1.3.0") from the update's (or base's) control data.
     /// DLC packs among these files: each carries `asset/X.rdb.binN_0` for its pack N.
     pub fn dlc_packs(&self) -> Vec<u8> {
         let mut packs: Vec<u8> = self
@@ -743,7 +754,8 @@ impl GameFiles {
         packs
     }
 
-    /// The highest one when both the base game's and the update's control data are present.
+    /// The display version ("1.3.0"): the highest one when both the base game's and the
+    /// update's control data are present.
     pub fn display_version(&self) -> Option<String> {
         let read = |n: &Nca| -> Option<String> {
             let romfs = n.romfs().ok()?;
@@ -868,4 +880,358 @@ pub fn find_game_files() -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A made-up game, encrypted with made-up keys: nothing here comes from a real one.
+    const HEADER_KEY: [u8; 32] = [0x11; 32];
+    const KEK: [u8; 16] = [0x22; 16];
+    const AREA: [u8; 16] = [0x33; 16];
+    const TITLE_KEY: [u8; 16] = [0x44; 16];
+    const RIGHTS: [u8; 16] = [0x55; 16];
+
+    struct Mem(Vec<u8>);
+
+    impl Storage for Mem {
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
+            let start = offset as usize;
+            buf.copy_from_slice(self.0.get(start..start + buf.len()).context("read past the end")?);
+            Ok(())
+        }
+        fn size(&self) -> u64 {
+            self.0.len() as u64
+        }
+    }
+
+    fn keys() -> Keys {
+        Keys { header_key: Some(HEADER_KEY), key_area_app: [(0, KEK)].into(), titlekek: [(0, KEK)].into(), title_keys: HashMap::new() }
+    }
+
+    fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {
+        buf[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
+    fn pad(mut v: Vec<u8>, to: usize) -> Vec<u8> {
+        v.resize(v.len().next_multiple_of(to), 0);
+        v
+    }
+
+    fn xts_encrypt(data: &mut [u8]) {
+        let k = aes(&[0x11; 16]);
+        for (i, sector) in data.chunks_mut(0x200).enumerate() {
+            let mut t = Array::from((i as u128).to_be_bytes());
+            k.encrypt_block(&mut t);
+            let mut tweak = u128::from_le_bytes(t.into());
+            for block in sector.chunks_mut(16) {
+                let mut b = Array::from((u128::from_le_bytes(block.try_into().unwrap()) ^ tweak).to_le_bytes());
+                k.encrypt_block(&mut b);
+                block.copy_from_slice(&(u128::from_le_bytes(b.into()) ^ tweak).to_le_bytes());
+                tweak = (tweak << 1) ^ if tweak >> 127 == 1 { 0x87 } else { 0 };
+            }
+        }
+    }
+
+    /// A RomFS with `asset/` holding `files`, and `control.nacp` at the top.
+    fn romfs(files: &[(&str, &[u8])], nacp: &[u8]) -> Vec<u8> {
+        let mut dirs = Vec::new();
+        let dir = |out: &mut Vec<u8>, child: u32, file: u32, name: &str| {
+            for v in [0, NONE, child, file, NONE, name.len() as u32] {
+                out.extend(v.to_le_bytes());
+            }
+            out.extend(name.as_bytes());
+        };
+        let (mut metas, mut data) = (Vec::new(), Vec::new());
+        let mut file = |name: &str, bytes: &[u8], last: bool| {
+            let at = metas.len() as u32;
+            let next = if last { NONE } else { at + 0x20 + (name.len() as u32).next_multiple_of(4) };
+            for v in [0, next] {
+                metas.extend(v.to_le_bytes());
+            }
+            for v in [data.len() as u64, bytes.len() as u64] {
+                metas.extend(v.to_le_bytes());
+            }
+            for v in [NONE, name.len() as u32] {
+                metas.extend(v.to_le_bytes());
+            }
+            metas.extend(name.as_bytes());
+            metas = pad(std::mem::take(&mut metas), 4);
+            data.extend(bytes);
+            data = pad(std::mem::take(&mut data), 16);
+            at
+        };
+        let top = file("control.nacp", nacp, true);
+        let firsts: Vec<u32> = files.iter().enumerate().map(|(i, (n, b))| file(n, b, i + 1 == files.len())).collect();
+        dir(&mut dirs, 0x18, top, "");
+        dir(&mut dirs, NONE, firsts.first().copied().unwrap_or(NONE), "asset");
+        let dirs = pad(dirs, 16);
+        let metas = pad(metas, 16);
+        let (d, f) = (0x50u64, 0x50 + dirs.len() as u64);
+        let mut out = Vec::new();
+        for v in [0x50, 0, 0, d, dirs.len() as u64, 0, 0, f, metas.len() as u64, f + metas.len() as u64] {
+            out.extend(v.to_le_bytes());
+        }
+        [out, dirs, metas, data].concat()
+    }
+
+    fn pfs0(files: &[(&str, &[u8])]) -> Vec<u8> {
+        partition(b"PFS0", 0x18, files)
+    }
+
+    fn partition(magic: &[u8], entry_size: usize, files: &[(&str, &[u8])]) -> Vec<u8> {
+        let names: Vec<u8> = files.iter().flat_map(|(n, _)| [n.as_bytes(), b"\0"].concat()).collect();
+        let mut out = magic.to_vec();
+        out.extend((files.len() as u32).to_le_bytes());
+        out.extend((names.len() as u64).to_le_bytes());
+        let (mut off, mut name) = (0u64, 0u64);
+        for (n, b) in files {
+            for v in [off, b.len() as u64, name] {
+                out.extend(v.to_le_bytes());
+            }
+            out.resize(out.len() + entry_size - 0x18, 0);
+            off += b.len() as u64;
+            name += n.len() as u64 + 1;
+        }
+        out.extend(names);
+        for (_, b) in files {
+            out.extend(*b);
+        }
+        out
+    }
+
+    /// Superblock of a RomFS section whose data level is `off..off+size`.
+    fn ivfc_header(off: u64, size: u64, encryption: u8, upper: u64) -> Vec<u8> {
+        let mut fs = vec![0; 0x200];
+        fs[4] = encryption;
+        put(&mut fs, 0x8, b"IVFC");
+        put(&mut fs, 0x14, &7u32.to_le_bytes());
+        put(&mut fs, 0x18 + 5 * 0x18, &off.to_le_bytes());
+        put(&mut fs, 0x20 + 5 * 0x18, &size.to_le_bytes());
+        put(&mut fs, 0x140, &upper.to_le_bytes());
+        fs
+    }
+
+    /// Put a header in front of sections (already encrypted, multiples of 0x200 long).
+    fn nca(content: u8, title: u64, rights: bool, sections: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+        let mut h = vec![0; 0xC00];
+        put(&mut h, 0x200, b"NCA3");
+        h[0x205] = content;
+        put(&mut h, 0x210, &title.to_le_bytes());
+        if rights {
+            put(&mut h, 0x230, &RIGHTS);
+        }
+        put(&mut h, 0x320, &AREA);
+        let mut at = 0xC00;
+        for (i, (fs, data)) in sections.iter().enumerate() {
+            put(&mut h, 0x240 + i * 0x10, &(at as u32 / 0x200).to_le_bytes());
+            put(&mut h, 0x244 + i * 0x10, &((at + data.len()) as u32 / 0x200).to_le_bytes());
+            put(&mut h, 0x400 + i * 0x200, fs);
+            at += data.len();
+        }
+        xts_encrypt(&mut h);
+        sections.iter().for_each(|(_, d)| h.extend(d));
+        h
+    }
+
+    fn ctr(key: &[u8; 16], upper: u64, at: u64, mut data: Vec<u8>) -> Vec<u8> {
+        ctr_crypt(&aes(&ecb_decrypt(&KEK, key)), upper, at, &mut data);
+        data
+    }
+
+    fn main_nso(id: u8) -> Vec<u8> {
+        let mut nso = vec![id; 0x100];
+        put(&mut nso, 0, b"NSO0");
+        nso
+    }
+
+    /// The ExeFS section, starting at `at` in the NCA.
+    fn exefs(key: &[u8; 16], at: u64, id: u8) -> (Vec<u8>, Vec<u8>) {
+        let mut fs = vec![0; 0x200];
+        fs[2] = 1;
+        fs[4] = 3;
+        put(&mut fs, 0x40, &0x200u64.to_le_bytes());
+        put(&mut fs, 0x140, &9u64.to_le_bytes());
+        let data = [vec![0; 0x200], pfs0(&[("main.npdm", b"x"), ("main", &main_nso(id))])].concat();
+        (fs, ctr(key, 9, at, pad(data, 0x200)))
+    }
+
+    fn base() -> Vec<u8> {
+        let rom = base_romfs();
+        let fs = ivfc_header(0x200, rom.len() as u64, 3, 7);
+        let data = ctr(&AREA, 7, 0xC00, pad([vec![0; 0x200], rom].concat(), 0x200));
+        let end = 0xC00 + data.len() as u64;
+        nca(0, BASE_TITLE, false, &[(fs, data), exefs(&AREA, end, 1)])
+    }
+
+    fn base_romfs() -> Vec<u8> {
+        romfs(&[("A.rdb", b"base table"), ("B.RDB", b"second"), ("a.bin", b"not a table")], b"")
+    }
+
+    /// An update that keeps the base's RomFS except for a few bytes inside `A.rdb`, which it
+    /// brings itself, in a range encrypted with another generation.
+    fn update() -> Vec<u8> {
+        let rom = base_romfs();
+        let edit = 0x200 + rom.windows(10).position(|w| w == b"base table").unwrap() as u64;
+        let total = 0x200 + rom.len() as u64;
+        let upper = 0xABCD_0000_0000u64;
+
+        let node = |entries: &[Vec<u8>], end: u64| -> Vec<u8> {
+            let mut root = vec![0; NODE as usize];
+            put(&mut root, 8, &end.to_le_bytes());
+            let mut set = vec![0; NODE as usize];
+            put(&mut set, 4, &(entries.len() as u32).to_le_bytes());
+            put(&mut set, 0x10, &entries.concat());
+            [root, set].concat()
+        };
+        let reloc = |virt: u64, phys: u64, patch: u32| [&virt.to_le_bytes()[..], &phys.to_le_bytes(), &patch.to_le_bytes()].concat();
+        let sub = |offset: u64, generation: u32| [&offset.to_le_bytes()[..], &[0; 4], &generation.to_le_bytes()].concat();
+        // 0x000 (generation 1): "NEW", 0x200 (generation 2): "ER", 0x400: the two tables.
+        let relocs = node(&[reloc(0, 0, 0), reloc(edit, 0, 1), reloc(edit + 3, 0x200, 1), reloc(edit + 5, edit + 5, 0)], total);
+        let subs = node(&[sub(0, 1), sub(0x200, 2), sub(0x400, 0)], 0);
+
+        let generation = |g: u64| (upper >> 32 << 32) | g;
+        let data = [
+            ctr(&TITLE_KEY, generation(1), 0xC00, pad(b"NEW".to_vec(), 0x200)),
+            ctr(&TITLE_KEY, generation(2), 0xE00, pad(b"ER".to_vec(), 0x200)),
+            ctr(&TITLE_KEY, upper, 0x1000, [relocs, subs].concat()),
+        ]
+        .concat();
+        let mut fs = ivfc_header(0x200, rom.len() as u64, 4, upper);
+        for (at, off, n) in [(0x100, 0x400, 4u32), (0x120, 0x400 + 2 * NODE, 3)] {
+            put(&mut fs, at, &off.to_le_bytes());
+            put(&mut fs, at + 0x10, b"BKTR");
+            put(&mut fs, at + 0x18, &n.to_le_bytes());
+        }
+        let end = 0xC00 + data.len() as u64;
+        nca(0, BASE_TITLE, true, &[(fs, data), exefs(&TITLE_KEY, end, 2)])
+    }
+
+    fn plain_nca(content: u8, title: u64, rom: Vec<u8>) -> Vec<u8> {
+        nca(content, title, false, &[(ivfc_header(0, rom.len() as u64, 1, 0), pad(rom, 0x200))])
+    }
+
+    fn control(title: u64, version: &str) -> Vec<u8> {
+        let mut nacp = vec![0; 0x4000];
+        put(&mut nacp, 0x3060, version.as_bytes());
+        plain_nca(2, title, romfs(&[], &nacp))
+    }
+
+    fn ticket() -> Vec<u8> {
+        let mut t = vec![0; 0x2C0];
+        put(&mut t, 0x180, &TITLE_KEY);
+        put(&mut t, 0x2A0, &RIGHTS);
+        t
+    }
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("acmm-nx-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+        fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            std::fs::write(self.0.join(name), bytes).unwrap();
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn xts_matches_the_published_test_vector() {
+        // IEEE 1619 vector 1: zero keys, sector 0, zero plaintext.
+        let mut data = hex_bytes::<32>("917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e").unwrap();
+        xts_decrypt(&[0; 32], &mut data, 0);
+        assert_eq!(data, [0; 32]);
+    }
+
+    #[test]
+    fn reads_the_base_game_from_an_nsp() {
+        let d = Dir::new("base");
+        let nsp = d.file("game.nsp", &pfs0(&[("a.nca", &base()), ("c.nca", &control(BASE_TITLE, "1.0.0"))]));
+        let game = GameFiles::open(&[nsp], &keys()).unwrap();
+        let x = extract_rdbs(&game, &d.0.join("out"), &mut |_| {}).unwrap();
+        assert_eq!((x.rdbs, x.version.as_deref(), x.build_id.as_deref()), (2, Some("1.0.0"), Some("01".repeat(20).as_str())));
+        assert_eq!(std::fs::read(d.0.join("out/asset/A.rdb")).unwrap(), b"base table");
+        assert_eq!(std::fs::read(d.0.join("out/asset/B.RDB")).unwrap(), b"second");
+        assert!(!d.0.join("out/asset/a.bin").exists());
+    }
+
+    #[test]
+    fn an_update_and_dlc_apply_over_a_cartridge_dump() {
+        let d = Dir::new("update");
+        let hfs0 = |files: &[(&str, &[u8])]| partition(b"HFS0", 0x40, files);
+        let mut xci = vec![0; 0x200];
+        put(&mut xci, 0x100, b"HEAD");
+        put(&mut xci, 0x130, &0x200u64.to_le_bytes());
+        xci.extend(hfs0(&[("update", b""), ("secure", &hfs0(&[("a.nca", &base()), ("c.nca", &control(BASE_TITLE, "1.9.0"))]))]));
+        let dlc = plain_nca(4, BASE_TITLE + 0x1002, romfs(&[("X.rdb.bin2_0", b"")], b""));
+        let files = [
+            d.file("game.xci", &xci),
+            d.file("update.nsp", &pfs0(&[("u.nca", &update()), ("t.tik", &ticket()), ("c.nca", &control(BASE_TITLE, "1.10.0"))])),
+            d.file("dlc.nsp", &pfs0(&[("d.nca", &dlc)])),
+        ];
+        let game = GameFiles::open(&files, &keys()).unwrap();
+        let x = extract_rdbs(&game, &d.0.join("out"), &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(d.0.join("out/asset/A.rdb")).unwrap(), b"NEWERtable");
+        assert_eq!(std::fs::read(d.0.join("out/asset/B.RDB")).unwrap(), b"second");
+        assert_eq!((x.version.as_deref(), x.build_id.as_deref()), (Some("1.10.0"), Some("02".repeat(20).as_str())));
+        assert_eq!(game.dlc_packs(), [2]);
+    }
+
+    #[test]
+    fn explains_what_is_missing() {
+        let d = Dir::new("missing");
+        let err = |files: &[PathBuf], keys: &Keys| GameFiles::open(files, keys).and_then(|g| g.romfs().map(|_| ())).unwrap_err().to_string();
+        let update = d.file("u.nsp", &pfs0(&[("u.nca", &update())]));
+        let base = d.file("b.nsp", &pfs0(&[("b.nca", &base())]));
+        assert!(err(std::slice::from_ref(&update), &keys()).contains("the base game"));
+        assert!(err(&[base.clone(), update], &keys()).contains("missing title key for the update"));
+        assert!(err(&[base], &Keys { key_area_app: HashMap::new(), ..keys() }).contains("missing keys"));
+        assert!(err(&[d.file("z.nsp", &pfs0(&[("x.ncz", &[0; 0x200])]))], &keys()).contains("compressed NCZ"));
+        assert!(err(&[d.file("t.nsp", &[7; 0x400])], &keys()).contains("neither an XCI nor an NSP"));
+    }
+
+    #[test]
+    fn keys_files_are_read_leniently() {
+        let d = Dir::new("keys");
+        let path = d.file("prod.keys", format!("; comment\nheader_key = {}\nkey_area_key_application_0a = {}\ntitlekek_zz = 1\ntitlekek_00 = {}€\n", "11".repeat(32), "22".repeat(16), "a".repeat(29)).as_bytes());
+        d.file("title.keys", format!("{}={}\n", "55".repeat(16), "44".repeat(16)).as_bytes());
+        let k = Keys::load(&path).unwrap();
+        assert_eq!((k.header_key, k.key_area_app[&0x0a], k.title_keys[&RIGHTS]), (Some(HEADER_KEY), KEK, TITLE_KEY));
+        assert!(k.titlekek.is_empty());
+        assert!(Keys::load(&d.file("empty.keys", b"")).is_err());
+    }
+
+    /// Damaged files must give an error or a wrong answer, never a crash or an endless loop.
+    #[test]
+    fn damaged_files_do_not_crash() {
+        let rom = base_romfs();
+        let part = pfs0(&[("a", b"1"), ("b", b"2")]);
+        for at in (0..rom.len()).step_by(4) {
+            for v in [0u32, 0x18, 0x7FFF_FFFF, NONE] {
+                let mut r = rom.clone();
+                put(&mut r, at, &v.to_le_bytes());
+                if let Ok(fs) = RomFs::open(Arc::new(Mem(r))) {
+                    for f in fs.list("asset").unwrap_or_default() {
+                        let _ = fs.read(&f);
+                    }
+                }
+                if at + 4 <= part.len() {
+                    let mut p = part.clone();
+                    put(&mut p, at, &v.to_le_bytes());
+                    let _ = read_partition(&Mem(p), 0);
+                }
+            }
+        }
+    }
 }

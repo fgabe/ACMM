@@ -302,7 +302,7 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
                     Severity::Warning,
                     Some(m),
                     "Patches are for another game version",
-                    format!("Its executable patches target build {}…, your game is build {}…. They won't apply.", &builds[0][..builds[0].len().min(16)], &build[..build.len().min(16)]),
+                    format!("Its executable patches target build {}…, your game is build {}…. They won't apply.", builds[0].chars().take(16).collect::<String>(), build.chars().take(16).collect::<String>()),
                 ),
                 m,
             ));
@@ -329,5 +329,172 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
 
     if !c.warnings.is_empty() {
         out.push(issue(Severity::Info, Some(m), format!("{} file{} ignored", c.warnings.len(), if c.warnings.len() == 1 { "" } else { "s" }), c.warnings.join("\n")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::mods::{GbLink, ModMeta};
+    use super::super::rdb::tests::{entry, sample_rdb};
+    use super::super::ktid::Ktid;
+    use super::*;
+
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("acmm-check-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            Dir(d)
+        }
+
+        fn put(&self, rel: &str, bytes: &[u8]) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            p
+        }
+
+        /// Asset 1 is base-game data, asset 2 comes from DLC pack 2.
+        fn index(&self) -> GameIndex {
+            self.put("game/asset/A.rdb", &sample_rdb(vec![entry(1, "0@1", 8), entry(2, "0@1#2", 8)]));
+            GameIndex::load_or_build(&self.0.join("game"), true, &mut |_| {}).unwrap()
+        }
+    }
+
+    fn a_mod(name: &str) -> InstalledMod {
+        InstalledMod { id: name.into(), dir: PathBuf::new(), meta: ModMeta { name: name.into(), ..Default::default() }, contents: Default::default() }
+    }
+
+    fn game() -> GameSource {
+        GameSource { files: vec![], keys: PathBuf::new(), fingerprint: vec![], version: None, build_id: Some("ABCDEF0123".into()), dlc_packs: vec![1] }
+    }
+
+    fn input<'a>(index: &'a GameIndex, mods: &'a [&'a InstalledMod], output: &'a Path) -> CheckInput<'a> {
+        CheckInput { index: Some(index), game: None, romfs: None, mods, output: Some(output), perf_on: false, perf_fps60: false, target_mode: None, recomp_dir: None }
+    }
+
+    fn titles(issues: &[Issue]) -> Vec<&str> {
+        issues.iter().map(|i| i.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_missing_setup_is_an_error_and_a_good_one_is_silent() {
+        let d = Dir::new("setup");
+        let none = check(&CheckInput { index: None, game: None, romfs: None, mods: &[], output: None, perf_on: false, perf_fps60: false, target_mode: None, recomp_dir: None });
+        assert_eq!(titles(&none), ["Game files not ready", "No output folder"]);
+        assert!(none.iter().all(|i| i.severity == Severity::Error && matches!(i.fixes[..], [Fix::OpenSettings])));
+
+        let index = d.index();
+        let mut m = a_mod("fine");
+        m.contents.data.insert(Ktid(1), PathBuf::new());
+        assert!(check(&input(&index, &[&m], &d.0.join("load/ACMM"))).is_empty());
+    }
+
+    #[test]
+    fn finds_other_mods_next_to_the_output() {
+        let d = Dir::new("others");
+        let index = d.index();
+        let load = format!("load/{}", super::super::config::TITLE_ID);
+        d.put(&format!("{load}/Loose/romfs/a"), b"");
+        d.put(&format!("{load}/Notes/readme.txt"), b"");
+        d.put(&format!("{load}/Old merge/romfs/a"), b"");
+        d.put(&format!("{load}/Old merge/{}", super::super::merger::MANIFEST_FILE), b"{}");
+        d.put(&format!("{load}/ACMM/romfs/a"), b"");
+        let issues = check(&input(&index, &[], &d.0.join(&load).join("ACMM")));
+        assert_eq!(titles(&issues), ["1 other mod folder in your emulator"]);
+        assert!(matches!(&issues[0].fixes[..], [Fix::ImportAndDisable { folders, .. }] if folders == &["Loose"]));
+
+        // Cataclysm Era skips the mods turned off in its own settings.
+        d.put("era/aoc.ini", b"[env]\nAOC_MODS_DISABLED = Off\n");
+        d.put("era/mods/Off/romfs/a", b"");
+        d.put("era/mods/On/romfs/a", b"");
+        let (era, out) = (d.0.join("era"), d.0.join("era/mods/ACMM"));
+        let issues = check(&CheckInput { target_mode: Some(TargetMode::Recomp), recomp_dir: Some(&era), ..input(&index, &[], &out) });
+        assert_eq!(titles(&issues), ["1 other active mod in Cataclysm Era"]);
+        assert!(issues[0].detail.starts_with("On is enabled"));
+    }
+
+    #[test]
+    fn finds_assets_the_game_does_not_have() {
+        let d = Dir::new("assets");
+        let index = d.index();
+        let mut m = a_mod("m");
+        m.meta.gamebanana = Some(GbLink { mod_id: 42, ..Default::default() });
+        for k in [2, 77, 78] {
+            m.contents.data.insert(Ktid(k), PathBuf::new());
+        }
+        m.contents.rdbs.insert("Nope.rdb".into(), PathBuf::new());
+        m.contents.rdbs.insert("a.RDB".into(), PathBuf::new());
+        let source = game();
+        let out = d.0.join("load/ACMM");
+        let issues = check(&CheckInput { game: Some(&source), ..input(&index, &[&m], &out) });
+        assert_eq!(titles(&issues), ["2 assets not in your game version", "Needs DLC pack 2", "Unknown file Nope.rdb"]);
+        assert!(matches!(issues[0].fixes[..], [Fix::DisableMod, Fix::GameBanana { gb_id: 42 }]));
+        assert!(issues[0].detail.contains("0x0000004d, 0x0000004e."), "{}", issues[0].detail);
+    }
+
+    #[test]
+    fn finds_mods_that_cannot_work_worst_first() {
+        let d = Dir::new("files");
+        let index = d.index();
+        let mut packed = a_mod("packed");
+        packed.contents.warnings.push("odd file".into());
+        packed.contents.files.insert("romfs/asset/A.rdb.bin1_0".into(), PathBuf::new());
+        let empty = a_mod("empty");
+        let out = d.0.join("load/ACMM");
+        let issues = check(&input(&index, &[&packed, &empty], &out));
+        assert_eq!(titles(&issues), ["A.rdb.bin1_0 without A.rdb", "Nothing to merge", "1 file ignored"]);
+        assert!(matches!(issues[1].fixes[..], [Fix::Uninstall, Fix::DisableMod]));
+
+        packed.contents.rdbs.insert("a.rdb".into(), PathBuf::new());
+        assert_eq!(titles(&check(&input(&index, &[&packed], &out))), ["1 file ignored"]);
+    }
+
+    #[test]
+    fn finds_patches_for_another_game_build() {
+        let d = Dir::new("patches");
+        let index = d.index();
+        let source = game();
+        let out = d.0.join("load/ACMM");
+        let found = |ids: &[&str], perf_on: bool, gb: u64| {
+            let mut m = a_mod("m");
+            m.meta.gamebanana = Some(GbLink { mod_id: gb, ..Default::default() });
+            for id in ids {
+                let p = d.put(&format!("{id}.pchtxt"), format!("@nsobid-{id}\n@enabled\n00000110 01\n").as_bytes());
+                m.contents.files.insert(format!("exefs/{id}.PCHTXT"), p);
+            }
+            check(&CheckInput { game: Some(&source), perf_on, ..input(&index, &[&m], &out) }).into_iter().map(|i| i.title).collect::<Vec<_>>()
+        };
+        assert_eq!(found(&["99"], false, 1), ["Patches are for another game version"]);
+        // Full ids, shortened ones, and mods that also patch another module are all fine.
+        assert!(found(&["abcdef0123"], false, 1).is_empty());
+        assert!(found(&["ABCD"], false, 1).is_empty());
+        assert!(found(&["99", "ABCDEF012300"], false, 1).is_empty());
+        // The Performance panel takes the place of the mods it's built from.
+        assert_eq!(found(&["99"], true, super::super::perf::SOURCE_MODS[0]), ["Replaced by the Performance panel"]);
+    }
+
+    #[test]
+    fn warns_about_what_a_target_cannot_run() {
+        let d = Dir::new("target");
+        let index = d.index();
+        let mut m = a_mod("plugin");
+        m.contents.files.insert("exefs/subsdk9".into(), PathBuf::new());
+        let out = d.0.join("mods/ACMM");
+        assert!(check(&input(&index, &[&m], &out)).is_empty());
+        let issues = check(&CheckInput { target_mode: Some(TargetMode::Recomp), ..input(&index, &[&m], &out) });
+        assert_eq!(titles(&issues), ["Code plugin not supported on Cataclysm Era"]);
+
+        let sd = d.0.join("sd/atmosphere/contents").join(super::super::config::TITLE_ID);
+        std::fs::create_dir_all(&sd).unwrap();
+        assert_eq!(titles(&check(&CheckInput { perf_fps60: true, ..input(&index, &[], &sd) })), ["60 FPS can't run on a real Switch"]);
+        assert!(check(&CheckInput { perf_fps60: true, ..input(&index, &[], &out) }).is_empty());
     }
 }
