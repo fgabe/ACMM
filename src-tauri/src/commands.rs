@@ -761,13 +761,16 @@ pub fn set_category(app: AppHandle, state: State<'_, AppState>, id: String, cate
 pub fn set_preview_image(app: AppHandle, state: State<'_, AppState>, id: String, path: String) -> CmdResult<()> {
     let mut s = state.lock();
     let m = s.library.iter_mut().find(|m| m.id == id).ok_or("mod not found")?;
-    if let Some(old) = m.preview_path() {
-        let _ = std::fs::remove_file(old);
-    }
     let src = PathBuf::from(path);
     let ext = src.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     let name = format!("preview.{ext}");
-    std::fs::copy(&src, m.dir.join(&name)).map_err(err)?;
+    // Copied first: a failed copy keeps the old picture, and `src` may be that very file.
+    let tmp = m.dir.join("preview.new");
+    std::fs::copy(&src, &tmp).map_err(err)?;
+    if let Some(old) = m.preview_path() {
+        let _ = std::fs::remove_file(old);
+    }
+    std::fs::rename(&tmp, m.dir.join(&name)).map_err(err)?;
     m.meta.preview = Some(name);
     m.save_meta().map_err(|e| format!("{e:#}"))?;
     drop(s);
