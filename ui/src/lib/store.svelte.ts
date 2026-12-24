@@ -57,6 +57,8 @@ class Store {
   conflictsOpen = $state(false);
   extractOpen = $state(false);
   aboutOpen = $state(false);
+  /** The bug report being shown, before it's copied. */
+  report = $state<string | null>(null);
   shareMode = $state<'export' | 'import' | null>(null);
   /** Mod being packaged for sharing. */
   packageId = $state<string | null>(null);

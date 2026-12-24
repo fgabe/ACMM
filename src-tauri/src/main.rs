@@ -3,6 +3,7 @@
 mod cli;
 mod commands;
 mod launcher;
+mod report;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,6 +19,7 @@ fn main() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
+    report::start();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -31,6 +33,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::get_log,
+            commands::bug_report,
             commands::take_problems,
             commands::get_mod_details,
             commands::get_preview,

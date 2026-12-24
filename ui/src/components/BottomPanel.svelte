@@ -27,6 +27,7 @@
       >
     {/each}
     </div>
+    {#if store.bottomTab === 'log'}<button class="btn ghost sm" onclick={act.showReport}>Copy report…</button>{/if}
     <button class="toggle" aria-label="Close panel" onclick={() => (store.bottomOpen = false)}><Icon name="chevron" size={16} /></button>
   </div>
 
@@ -82,6 +83,7 @@
   }
   .tablist {
     display: flex;
+    margin-right: auto;
     gap: 2px;
   }
   .tabs button[role='tab'] {
@@ -103,7 +105,6 @@
     box-shadow: inset 0 -2px 0 var(--accent);
   }
   .toggle {
-    margin-left: auto;
     border: 0;
     background: transparent;
     color: var(--muted);

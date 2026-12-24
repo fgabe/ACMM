@@ -101,6 +101,7 @@ impl Inner {
 
     fn push_log(&mut self, level: Level, text: impl Into<String>) -> LogLine {
         let line = LogLine { level: level_name(level), text: text.into() };
+        crate::report::append(line.level, &line.text);
         self.log.push(line.clone());
         if self.log.len() > 5000 {
             self.log.drain(..1000);
@@ -296,6 +297,47 @@ pub fn take_problems(state: State<'_, AppState>) -> Vec<String> {
 #[tauri::command]
 pub fn get_log(state: State<'_, AppState>) -> Vec<LogLine> {
     state.lock().log.clone()
+}
+
+/// What someone helping needs to know, without the user's name or keys. Shown before it's copied.
+#[tauri::command]
+pub fn bug_report(state: State<'_, AppState>) -> String {
+    let s = state.lock();
+    let game = s.settings.game_source.as_ref();
+    let mut out = format!("ACMM {} on {} {}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    out += &format!(
+        "Target: {}\n",
+        match s.settings.target_mode {
+            Some(config::TargetMode::Recomp) => "Cataclysm Era",
+            Some(config::TargetMode::Emulator) => "emulator or Switch",
+            None => "not chosen",
+        }
+    );
+    out += &format!(
+        "Game: {}\n",
+        match (game, &s.index, &s.index_error) {
+            (_, None, Some(e)) => format!("couldn't be read: {e}"),
+            (_, None, None) => "not ready".into(),
+            (Some(g), _, _) => format!(
+                "{}, build {}, DLC packs {:?}",
+                g.version.as_deref().unwrap_or("?"),
+                g.build_id.as_deref().unwrap_or("?").chars().take(16).collect::<String>(),
+                g.dlc_packs
+            ),
+            (None, Some(i), _) => format!("RomFS dump, {} assets", i.ktid_count()),
+        }
+    );
+    out += &format!("Output: {}\n", s.settings.merged_output().map_or("not set".into(), |o| o.display().to_string()));
+    out += &format!("\nMods, highest priority first ({} of {} on):\n", s.enabled_mods().len(), s.library.len());
+    for p in s.order() {
+        let Some(m) = s.mod_by_id(&p.id) else { continue };
+        let version = if m.meta.version.is_empty() { String::new() } else { format!(" {}", m.meta.version) };
+        let gb = m.meta.gamebanana.as_ref().map(|g| format!(" (GameBanana {})", g.mod_id)).unwrap_or_default();
+        out += &format!("[{}] {}{version}{gb}\n", if p.enabled { "x" } else { " " }, m.meta.name);
+    }
+    drop(s);
+    out += &format!("\nLog:\n{}\n", crate::report::tail(200));
+    crate::report::clean(&out, &crate::report::user_names())
 }
 
 #[derive(Serialize)]

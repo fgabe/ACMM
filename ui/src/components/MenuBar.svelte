@@ -66,6 +66,7 @@
     Help: [
       { label: 'Project page', run: () => act.openLink('https://github.com/fgabe/acmm') },
       { label: 'Age of Calamity on GameBanana', run: () => act.openLink('https://gamebanana.com/games/8483') },
+      { label: 'Copy report for a bug…', run: act.showReport },
       'sep',
       { label: 'About ACMM…', run: () => (store.aboutOpen = true) },
     ],

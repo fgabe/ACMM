@@ -194,6 +194,7 @@ export type EmulatorInfo = {
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
   takeProblems: () => invoke<string[]>('take_problems'),
+  bugReport: () => invoke<string>('bug_report'),
   getLog: () => invoke<LogLine[]>('get_log'),
   getModDetails: (id: string) => invoke<ModDetails>('get_mod_details', { id }),
   getPreview: (id: string) => invoke<string | null>('get_preview', { id }),

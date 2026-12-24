@@ -70,6 +70,11 @@ export function openFolder(path: string | null | undefined) {
   if (path) store.run(() => api.openPath(path));
 }
 
+/** Show the bug report, to read before copying it. */
+export async function showReport() {
+  store.report = (await store.run(api.bugReport)) ?? null;
+}
+
 /** Open the Extract dialog with the original versions of everything a mod replaces. */
 export async function extractOriginals(id: string) {
   const ids = await store.run(() => api.modAssetIds(id));
