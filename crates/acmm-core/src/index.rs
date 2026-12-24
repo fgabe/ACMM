@@ -69,6 +69,7 @@ impl GameIndex {
         let cache = cache_dir().join("game_index.json");
         if !force
             && let Ok(idx) = read_json::<GameIndex>(&cache)
+                && idx.version == INDEX_VERSION
                 && idx.fingerprint == fingerprint {
                     return Ok(idx);
                 }

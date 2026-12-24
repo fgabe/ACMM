@@ -291,7 +291,7 @@ fn one_mod(input: &CheckInput, m: &InstalledMod, out: &mut Vec<Issue>) {
     if let Some(build) = input.game.and_then(|g| g.build_id.as_deref()) {
         let mut builds = Vec::new();
         for p in &patch_files {
-            if let Ok(parsed) = std::fs::read_to_string(p).map_err(anyhow::Error::from).and_then(|t| Pchtxt::parse(&t)) {
+            if let Ok(parsed) = Pchtxt::read_text(p).and_then(|t| Pchtxt::parse(&t)) {
                 builds.extend(parsed.by_build.into_keys());
             }
         }

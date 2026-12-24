@@ -5,6 +5,7 @@
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 /// The NSO header the IPS convention counts in; `@flag offset_shift 0x100` adds it.
 pub const NSO_HEADER: u32 = 0x100;
@@ -25,6 +26,12 @@ pub struct Pchtxt {
 }
 
 impl Pchtxt {
+    /// A patch file's text. Comments may be in any encoding, so odd bytes are fine.
+    pub fn read_text(path: &Path) -> Result<String> {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     pub fn parse(text: &str) -> Result<Self> {
         let mut out = Pchtxt::default();
         let mut build: Option<String> = None;
@@ -94,7 +101,7 @@ fn parse_value(v: &str) -> Result<Vec<u8>> {
         return Ok(b);
     }
     let hex: String = v.chars().filter(|c| !c.is_whitespace()).collect();
-    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+    if hex.is_empty() || !hex.is_ascii() || !hex.len().is_multiple_of(2) {
         bail!("value {v} isn't whole bytes of hex");
     }
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(Into::into)).collect()
@@ -172,7 +179,8 @@ impl Combined {
             let _ = writeln!(s, "@enabled");
             for w in writes {
                 let hex: String = w.bytes.iter().map(|b| format!("{b:02X}")).collect();
-                let off = w.offset - NSO_HEADER;
+                // The header isn't part of the running game, and this format can't point there.
+                let Some(off) = w.offset.checked_sub(NSO_HEADER) else { continue };
                 if w.comment.is_empty() {
                     let _ = writeln!(s, "{off:08x} {hex}");
                 } else {
@@ -201,6 +209,15 @@ mod tests {
         assert_eq!(w[0].offset, 0x8d94d0 + 0x100);
         assert_eq!(w[0].bytes, vec![0x08, 0xF0, 0x80, 0xD2]);
         assert_eq!(w[1].comment, "height");
+    }
+
+    #[test]
+    fn odd_patches_do_not_crash() {
+        assert!(Pchtxt::parse("@nsobid-AB\n@enabled\n00000100 €1\n").is_err());
+        let p = Pchtxt::parse("@nsobid-AB\n@enabled\n00000010 01\n00000100 02\n").unwrap();
+        let mut c = Combined::default();
+        c.add("a", p.by_build["AB"].clone());
+        assert_eq!(Pchtxt::parse(&c.to_pchtxt("AB")).unwrap().by_build["AB"], p.by_build["AB"][1..]);
     }
 
     #[test]

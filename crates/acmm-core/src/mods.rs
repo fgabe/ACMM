@@ -751,7 +751,8 @@ fn find_readme(root: &Path) -> Option<String> {
             let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
             (n.ends_with(".txt") || n.ends_with(".md")) && (n.contains("readme") || n.contains("info") || n.contains("description"))
         })?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     Some(text.chars().take(4000).collect::<String>().trim().to_string())
 }
 

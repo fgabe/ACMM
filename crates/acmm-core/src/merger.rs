@@ -355,6 +355,8 @@ fn build(job: &MergeJob, out: &Path, ctx: &mut Ctx) -> Result<(MergeSummary, Man
             Ok(None) => &bytes[..],
             Err(e) => {
                 ctx.warn(format!("[{mod_name}] {ktid}: broken IDRK header ({e:#}); skipped"));
+                // Without its file, an entry the mod adds would point at nothing.
+                added.retain(|(_, k), _| k != ktid);
                 continue;
             }
         };
@@ -366,7 +368,12 @@ fn build(job: &MergeJob, out: &Path, ctx: &mut Ctx) -> Result<(MergeSummary, Man
             if let Some(e) = added.remove(&(rdb_name.clone(), *ktid)) {
                 rdb.upsert(e);
             }
-            let entry = rdb.find_mut(*ktid).expect("target RDB has the entry");
+            if rdb.find(*ktid).is_none() {
+                // The base is a mod's own table that lacks this entry; the game's has it.
+                let game = Rdb::open(&asset_dir.join(rdb_name))?;
+                rdb.upsert(game.find(*ktid).with_context(|| format!("{ktid} isn't in {rdb_name}; reload your game files in Settings"))?.clone());
+            }
+            let entry = rdb.find_mut(*ktid).expect("just added");
             entry.make_external(raw.len() as u64);
             if idrk.is_none() {
                 idrk = Some(entry.build_idrk_file(raw));
@@ -428,8 +435,7 @@ fn build(job: &MergeJob, out: &Path, ctx: &mut Ctx) -> Result<(MergeSummary, Man
         by_build.entry(build.clone()).or_default().add(&format!("Performance panel: {label}"), writes.clone());
     }
     for (mod_name, path) in &pchtxts {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        match super::exefs::Pchtxt::parse(&text) {
+        match super::exefs::Pchtxt::parse(&super::exefs::Pchtxt::read_text(path)?) {
             Ok(p) => {
                 for (build, writes) in p.by_build {
                     by_build.entry(build).or_default().add(mod_name, writes);
@@ -844,5 +850,139 @@ mod tests {
         assert!(!sd.join("exefs_patches/ACMM").exists() && other.exists());
         clear_output(&out).unwrap();
         assert_eq!(tree(&sd).into_keys().collect::<Vec<_>>(), ["exefs_patches/Other/a.ips"]);
+    }
+
+    fn out_rdb(w: &World, name: &str) -> Rdb {
+        Rdb::open(&w.out().join("romfs/asset").join(name)).unwrap()
+    }
+
+    #[test]
+    fn the_highest_mod_wins_and_only_touched_entries_change() {
+        let w = World::new("priority");
+        let (mut top, mut low) = (w.make_mod("top"), w.make_mod("low"));
+        w.asset(&mut top, 1, "top");
+        w.file(&mut top, "romfs/a.bin", "top");
+        w.asset(&mut low, 1, "low");
+        w.asset(&mut low, 2, "low two");
+        w.file(&mut low, "romfs/a.bin", "low");
+        let (sum, warnings) = w.merge(&[&top, &low]).unwrap();
+        assert_eq!((sum.assets, sum.rdbs, sum.files, sum.added_entries), (2, 1, 1, 0));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!((payload(&w.out(), 1), payload(&w.out(), 2)), (b"top".to_vec(), b"low two".to_vec()));
+        assert_eq!(std::fs::read(w.out().join("romfs/a.bin")).unwrap(), b"top");
+
+        let rdb = out_rdb(&w, "CharacterEditor.rdb");
+        assert_eq!(rdb.entries.iter().map(|e| e.is_external()).collect::<Vec<_>>(), [true, true, false]);
+        assert_eq!(rdb.entries.iter().map(|e| e.file_size).collect::<Vec<_>>(), [3, 7, 0x1234]);
+        assert_eq!(rdb.entries[2], entry(3, "2@1", 8));
+        assert!(!w.out().join("romfs/asset/RRPreview.rdb").exists(), "nothing in it changed");
+
+        // The other order gives the other winner, with nothing left from before.
+        w.merge(&[&low, &top]).unwrap();
+        assert_eq!(payload(&w.out(), 1), b"low");
+    }
+
+    #[test]
+    fn an_asset_in_several_rdbs_is_patched_in_each() {
+        let w = World::new("several");
+        let mut m = w.make_mod("m");
+        w.asset(&mut m, 3, "three");
+        assert_eq!(w.merge(&[&m]).unwrap().0.rdbs, 2);
+        for name in ["CharacterEditor.rdb", "RRPreview.rdb"] {
+            let rdb = out_rdb(&w, name);
+            let e = rdb.find(Ktid(3)).unwrap();
+            assert!(e.is_external() && e.file_size == 5, "{name}");
+        }
+    }
+
+    #[test]
+    fn wrapped_assets_are_not_wrapped_twice() {
+        let w = World::new("wrapped");
+        let mut m = w.make_mod("m");
+        let file = entry(1, "", 8).build_idrk_file(b"raw");
+        m.contents.data.insert(Ktid(1), put(&m.dir.join("0x1.file"), &file));
+        m.contents.data.insert(Ktid(2), put(&m.dir.join("0x2.file"), &file[..file.len() - 1]));
+        m.contents.data.insert(Ktid(100), put(&m.dir.join("0x64.file"), &file[..file.len() - 1]));
+        w.rdb(&mut m, "CharacterEditor.rdb", vec![entry(100, "", 8)]);
+        let (sum, warnings) = w.merge(&[&m]).unwrap();
+        assert_eq!(payload(&w.out(), 1), b"raw");
+        assert!(out_rdb(&w, "CharacterEditor.rdb").find(Ktid(100)).is_none());
+        assert_eq!(sum.assets, 1);
+        assert!(warnings.len() == 2 && warnings.iter().all(|w| w.contains("broken IDRK")), "{warnings:?}");
+    }
+
+    #[test]
+    fn mods_rdbs_only_contribute_their_new_entries() {
+        let w = World::new("added");
+        let (mut top, mut low) = (w.make_mod("top"), w.make_mod("low"));
+        // Made for another game version: entry 2 differs, without an asset for it.
+        w.rdb(&mut top, "characterEDITOR.rdb", vec![entry(1, "0@1", 8), entry(2, "stale", 8), entry(100, "", 8)]);
+        w.asset(&mut top, 100, "new");
+        w.rdb(&mut low, "CharacterEditor.rdb", vec![entry(100, "", 8), entry(200, "low", 8)]);
+        w.asset(&mut low, 999, "of another game version");
+        let (sum, warnings) = w.merge(&[&top, &low]).unwrap();
+
+        let rdb = out_rdb(&w, "CharacterEditor.rdb");
+        assert_eq!(rdb.entries.iter().map(|e| e.file_ktid.0).collect::<Vec<_>>(), [1, 2, 3, 100, 200]);
+        assert_eq!(rdb.entries[1], entry(2, "1@1", 8), "the game's own entry is kept");
+        assert_eq!(rdb.entries[4], entry(200, "low", 8));
+        assert_eq!(payload(&w.out(), 100), b"new");
+        assert_eq!((sum.assets, sum.rdbs), (1, 1));
+        assert!(warnings.len() == 1 && warnings[0].contains("isn't an asset of your game version"), "{warnings:?}");
+    }
+
+    #[test]
+    fn packed_data_needs_and_uses_its_own_rdb() {
+        let w = World::new("packed");
+        let mut alone = w.make_mod("alone");
+        w.file(&mut alone, "romfs/asset/CharacterEditor.rdb.bin", "data");
+        let (sum, warnings) = w.merge(&[&alone]).unwrap();
+        assert_eq!((sum.files, sum.rdbs), (0, 0));
+        assert!(warnings.len() == 1 && warnings[0].contains("without CharacterEditor.rdb"), "{warnings:?}");
+
+        // Its table becomes the base, even when it lacks an entry another mod replaces.
+        let mut packed = w.make_mod("packed");
+        w.file(&mut packed, "romfs/asset/CharacterEditor.rdb.bin", "data");
+        w.rdb(&mut packed, "CharacterEditor.rdb", vec![entry(1, "moved@1", 8), entry(2, "moved@2", 8)]);
+        let mut other = w.make_mod("other");
+        w.asset(&mut other, 2, "two");
+        w.asset(&mut other, 3, "three");
+        w.merge(&[&packed, &other]).unwrap();
+        let rdb = out_rdb(&w, "CharacterEditor.rdb");
+        assert_eq!(rdb.entries[0], entry(1, "moved@1", 8));
+        assert!(rdb.entries[1].is_external());
+        assert!(rdb.find(Ktid(3)).unwrap().is_external());
+        assert_eq!(payload(&w.out(), 3), b"three");
+    }
+
+    #[test]
+    fn patches_are_combined_and_the_highest_wins_an_address() {
+        let w = World::new("patches");
+        let (mut top, mut low) = (w.make_mod("top"), w.make_mod("low"));
+        // Comments in another encoding don't matter.
+        top.contents.files.insert("exefs/a.pchtxt".into(), put(&top.dir.join("a.pchtxt"), b"@nsobid-AB\n// caf\xe9\n@enabled\n00000110 01020304\n@stop\n"));
+        w.file(&mut low, "exefs/b.pchtxt", "@nsobid-AB\n@enabled\n00000110 0A0B0C0D\n00000120 05060708\n@stop\n");
+        let (_, warnings) = w.merge(&[&top, &low]).unwrap();
+        assert!(warnings.len() == 1 && warnings[0].contains("[low] patch at 00000010 skipped"), "{warnings:?}");
+        let text = std::fs::read_to_string(w.out().join("exefs/acmm_AB.pchtxt")).unwrap();
+        let writes = super::super::exefs::Pchtxt::parse(&text).unwrap().by_build.remove("AB").unwrap();
+        assert_eq!(writes.iter().map(|w| w.bytes.clone()).collect::<Vec<_>>(), [vec![1, 2, 3, 4], vec![5, 6, 7, 8]]);
+    }
+
+    #[test]
+    fn conflicts_list_the_winner_first() {
+        let w = World::new("conflicts");
+        let (mut a, mut b, mut c) = (w.make_mod("a"), w.make_mod("b"), w.make_mod("c"));
+        w.asset(&mut a, 1, "a");
+        w.asset(&mut c, 1, "c");
+        w.asset(&mut b, 2, "only b");
+        for m in [&mut b, &mut c] {
+            w.rdb(m, "CharacterEditor.rdb", vec![]);
+            w.file(m, "romfs/a.bin", "x");
+            w.file(m, "exefs/p.pchtxt", "x");
+        }
+        let found: Vec<_> = find_conflicts(&[&a, &b, &c]).into_iter().map(|c| (c.kind, c.mods)).collect();
+        use ConflictKind::*;
+        assert_eq!(found, [(Asset, vec![0, 2]), (Rdb, vec![1, 2]), (File, vec![1, 2]), (Patch, vec![1, 2])]);
     }
 }
