@@ -319,6 +319,11 @@ fn with_overrides(text: &str, settings: &[Setting]) -> String {
 pub fn write(emu: &Emulator, settings: &[Setting]) -> Result<()> {
     anyhow::ensure!(emu.writable, "ACMM can't change {}'s settings yet", emu.name);
     let path = emu.per_game();
+    // Settings that can't be read must not be replaced by only ours.
+    let old = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| format!("reading {}", path.display())),
+        text => text.unwrap_or_default(),
+    };
     if !emu.has_backup() {
         std::fs::create_dir_all(emu.backup().parent().context("no backup folder")?)?;
         if path.is_file() {
@@ -327,7 +332,7 @@ pub fn write(emu: &Emulator, settings: &[Setting]) -> Result<()> {
             std::fs::write(emu.backup_absent(), b"")?;
         }
     }
-    let text = with_overrides(&read_ini(&path), settings);
+    let text = with_overrides(&old, settings);
     std::fs::create_dir_all(path.parent().context("no config folder")?)?;
     let tmp = path.with_extension("ini.acmm-tmp");
     std::fs::write(&tmp, text)?;
@@ -446,6 +451,19 @@ mod tests {
         assert_eq!(p2.iter().find(|s| s.key == "resolution_setup").unwrap().shown, "1x", "no scaling on top of a 1440p patch");
         let m = eden_profile(Tier::Mid, &PerfSettings::default(), &hw, Some(1440));
         assert_eq!(m.iter().find(|s| s.key == "scaling_filter").unwrap().shown, "FSR");
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("acmm-emu-bad-{}", std::process::id()));
+        let emu = Emulator { name: format!("Test{}", std::process::id()), config_dir: dir.clone(), writable: true };
+        let path = emu.per_game();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"[Core]\nname=\xe9\n").unwrap();
+        assert!(write(&emu, &[]).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[Core]\nname=\xe9\n");
+        assert!(!emu.has_backup());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
