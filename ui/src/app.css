@@ -328,8 +328,12 @@ select.field {
 .seg button:last-child {
   border-right: 0;
 }
-.seg button:hover {
+.seg button:hover:not(:disabled) {
   background: var(--hover);
+}
+.seg button:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 .seg button.on {
   background: var(--accent);

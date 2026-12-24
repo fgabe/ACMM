@@ -32,21 +32,17 @@
   <div class="choice">
     <div class="choice-head">
       <strong>Cataclysm Era (PC Recomp)</strong>
-      {#if found}<span class="tag">Recommended</span>{/if}
+      <span class="tag">{found ? 'Recommended' : 'Coming soon'}</span>
     </div>
     <p class="muted">Native PC port with built-in 60+ FPS, resolution scaling, and graphics options. ACMM merges your mods, syncs <span class="mono">cataclysmera.ini</span>, and triggers code rebuilds when needed.</p>
-    <div class="actions">
-      {#if found}
+    {#if found}
+      <div class="actions">
         <button class="btn primary" onclick={() => chooseRecomp(found.root)}>
           <Icon name="play" size={14} />Use {found.root.split(/[\\/]/).pop() || 'Cataclysm Era'}
         </button>
         <button class="btn" onclick={() => chooseRecomp()}>Choose other folder…</button>
-      {:else}
-        <button class="btn" onclick={() => chooseRecomp()}>
-          <Icon name="folder" size={14} />Select Cataclysm Era folder…
-        </button>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
 {/snippet}
 

@@ -8,6 +8,8 @@
   const TITLE_ID = '01002B00111A2000';
   let emulators = $state<Emulator[]>([]);
   let recomps = $state<RecompInstall[]>([]);
+  // Cataclysm Era isn't out yet: it can only be picked where it's already installed.
+  const hasRecomp = $derived(store.isRecomp || recomps.length > 0);
   let dumps = $state<string[]>([]);
   let mergedName = $state('');
   let hints = $state<{ files: string[]; keys: string[] }>({ files: [], keys: [] });
@@ -122,7 +124,7 @@
       <h2>Target</h2>
       <p class="muted">Choose whether you are modding Cataclysm Era (PC Recomp) or an emulator / Switch.</p>
       <div class="seg" role="radiogroup" aria-label="Target">
-        <button role="radio" aria-checked={store.isRecomp} class:on={store.isRecomp} onclick={() => store.run(() => api.updateSettings({ target_mode: 'recomp' }))}>Cataclysm Era (PC Recomp)</button>
+        <button role="radio" aria-checked={store.isRecomp} class:on={store.isRecomp} disabled={!hasRecomp} onclick={() => store.run(() => api.updateSettings({ target_mode: 'recomp' }))}>Cataclysm Era {hasRecomp ? '(PC Recomp)' : '(coming soon)'}</button>
         <button role="radio" aria-checked={!store.isRecomp} class:on={!store.isRecomp} onclick={() => store.run(() => api.updateSettings({ target_mode: 'emulator' }))}>Emulator / Switch</button>
       </div>
       {#if store.isRecomp}
