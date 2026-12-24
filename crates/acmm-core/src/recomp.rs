@@ -1,5 +1,5 @@
 //! Integration with Cataclysm Era (Age of Calamity static recompilation):
-//! installation detection, `aoc.ini` `[mods]` sync, ExeFS rebuild status via
+//! installation detection, `cataclysmera.ini` `[mods]` sync, ExeFS rebuild status via
 //! `build-cache/exefs.status`, and launching/rebuilding the game.
 
 use anyhow::{bail, Context, Result};
@@ -62,16 +62,30 @@ fn looks_like_recomp_root(dir: &Path) -> bool {
         || dir.join("build-cache").is_dir()
 }
 
-/// Read `AOC_MODS_DIR` (or `mods_dir`) from `aoc.ini` if present.
-fn read_ini_value(ini: &str, key: &str) -> Option<String> {
-    for raw in ini.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        let Some((k, v)) = line.split_once('=') else { continue };
-        if k.trim().eq_ignore_ascii_case(key) {
-            return Some(v.trim().to_string());
-        }
+/// Cataclysm Era's settings file. It was `aoc.ini` until the project got its name; the game
+/// renames an old one on its next start.
+fn ini_path(root: &Path) -> PathBuf {
+    let current = root.join("cataclysmera.ini");
+    if current.is_file() { current } else { root.join("aoc.ini") }
+}
+
+/// A `key = value` line as the game reads it: any case, with or without its prefix, and
+/// comments only at the start of a line. The key comes back in capitals without the prefix.
+fn ini_key(line: &str) -> Option<(String, &str)> {
+    let line = line.trim_start_matches('\u{feff}').trim();
+    if line.starts_with(['#', ';', '[']) {
+        return None;
     }
-    None
+    let (k, v) = line.split_once('=')?;
+    let k = k.trim().to_ascii_uppercase();
+    let k = k.strip_prefix("CATACLYSMERA_").or_else(|| k.strip_prefix("AOC_")).unwrap_or(&k).to_string();
+    let v = v.trim();
+    Some((k, v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v)))
+}
+
+/// The value of `key` (`MODS_DIR`, …). As in the game, the last line that has one wins.
+fn read_ini_value(ini: &str, key: &str) -> Option<String> {
+    ini.lines().filter_map(ini_key).rfind(|(k, v)| k == key && !v.is_empty()).map(|(_, v)| v.to_string())
 }
 
 /// Inspect a user-chosen path (recomp root, `mods/` folder, or `aoc` executable) and
@@ -91,12 +105,11 @@ pub fn inspect_recomp(path: &Path) -> Option<RecompInstall> {
     };
 
     let exe = find_exe(&root);
-    let ini = std::fs::read_to_string(root.join("aoc.ini")).ok();
+    let ini = std::fs::read_to_string(ini_path(&root)).ok();
     let mods_dir = ini
         .as_deref()
-        .and_then(|t| read_ini_value(t, "AOC_MODS_DIR").or_else(|| read_ini_value(t, "mods_dir")))
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+        .and_then(|t| read_ini_value(t, "MODS_DIR"))
+        .map(|d| root.join(d))
         .unwrap_or_else(|| root.join("mods"));
 
     let extracted_romfs = [root.join("extracted").join("romfs"), root.join("romfs")]
@@ -225,9 +238,9 @@ pub fn launch_recomp(recomp_root: &Path, rebuild: bool) -> Result<()> {
     Ok(())
 }
 
-/// Ensure `merged_name` is enabled and listed in `aoc.ini` `[mods]`.
-pub fn sync_aoc_ini_mods(recomp_root: &Path, merged_name: &str) -> Result<()> {
-    let ini_path = recomp_root.join("aoc.ini");
+/// Ensure `merged_name` is enabled and listed first in the settings' `[mods]`.
+pub fn sync_ini_mods(recomp_root: &Path, merged_name: &str) -> Result<()> {
+    let ini_path = ini_path(recomp_root);
     if !ini_path.is_file() {
         return Ok(());
     }
@@ -244,19 +257,15 @@ pub fn sync_aoc_ini_mods(recomp_root: &Path, merged_name: &str) -> Result<()> {
             mods_section_idx = Some(i);
             continue;
         }
-        let clean = trimmed.split('#').next().unwrap_or("").trim();
-        if let Some((k, _)) = clean.split_once('=') {
-            let k = k.trim();
-            if k.eq_ignore_ascii_case("AOC_MODS_ORDER") || k.eq_ignore_ascii_case("mods_order") {
-                order_idx = Some(i);
-            } else if k.eq_ignore_ascii_case("AOC_MODS_DISABLED") || k.eq_ignore_ascii_case("mods_disabled") {
-                disabled_idx = Some(i);
-            }
+        match ini_key(raw).as_ref().map(|(k, _)| k.as_str()) {
+            Some("MODS_ORDER") => order_idx = Some(i),
+            Some("MODS_DISABLED") => disabled_idx = Some(i),
+            _ => {}
         }
     }
 
     if let Some(idx) = disabled_idx {
-        let (_, val) = lines[idx].split_once('=').unwrap_or(("", ""));
+        let (_, val) = ini_key(&lines[idx]).unwrap_or_default();
         let kept: Vec<&str> = val
             .split('|')
             .map(str::trim)
@@ -266,7 +275,7 @@ pub fn sync_aoc_ini_mods(recomp_root: &Path, merged_name: &str) -> Result<()> {
     }
 
     if let Some(idx) = order_idx {
-        let (_, val) = lines[idx].split_once('=').unwrap_or(("", ""));
+        let (_, val) = ini_key(&lines[idx]).unwrap_or_default();
         let mut names: Vec<String> = val
             .split('|')
             .map(str::trim)
@@ -285,21 +294,24 @@ pub fn sync_aoc_ini_mods(recomp_root: &Path, merged_name: &str) -> Result<()> {
         lines.push(format!("AOC_MODS_ORDER = {merged_name}"));
     }
 
-    let mut out = lines.join("\n");
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = lines.join(eol);
     if text.ends_with('\n') || out.is_empty() {
-        out.push('\n');
+        out.push_str(eol);
     }
     if out != text {
-        std::fs::write(&ini_path, out).with_context(|| format!("writing {}", ini_path.display()))?;
+        // Written aside first: this file holds all of the game's settings.
+        let tmp = ini_path.with_extension("ini.tmp");
+        std::fs::write(&tmp, out).and_then(|()| std::fs::rename(&tmp, &ini_path)).with_context(|| format!("writing {}", ini_path.display()))?;
     }
     Ok(())
 }
 
-/// Other mod folders in `mods_dir` that aren't disabled in `aoc.ini`.
+/// Other mod folders in `mods_dir` that aren't switched off in the settings.
 pub fn other_active_mods(recomp_root: &Path, mods_dir: &Path, merged_name: &str) -> Vec<String> {
-    let disabled: HashSet<String> = std::fs::read_to_string(recomp_root.join("aoc.ini"))
+    let disabled: HashSet<String> = std::fs::read_to_string(ini_path(recomp_root))
         .ok()
-        .and_then(|t| read_ini_value(&t, "AOC_MODS_DISABLED").or_else(|| read_ini_value(&t, "mods_disabled")))
+        .and_then(|t| read_ini_value(&t, "MODS_DISABLED"))
         .map(|v| v.split('|').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
         .unwrap_or_default();
 
@@ -344,16 +356,44 @@ mod tests {
     }
 
     #[test]
-    fn sync_aoc_ini_adds_and_enables_acmm() {
+    fn sync_ini_adds_and_enables_acmm() {
         let dir = std::env::temp_dir().join(format!("acmm-recomp-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("aoc.ini"), "[mods]\nAOC_MODS_ORDER = OtherMod\nAOC_MODS_DISABLED = ACMM|Other2\n").unwrap();
 
-        sync_aoc_ini_mods(&dir, "ACMM").unwrap();
+        sync_ini_mods(&dir, "ACMM").unwrap();
         let after = std::fs::read_to_string(dir.join("aoc.ini")).unwrap();
         assert!(after.contains("AOC_MODS_ORDER = ACMM|OtherMod"));
         assert!(after.contains("AOC_MODS_DISABLED = Other2"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_and_writes_the_settings_as_the_game_does() {
+        let dir = std::env::temp_dir().join(format!("acmm-recomp-ini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for m in ["Off", "Mod #1", "On"] {
+            std::fs::create_dir_all(dir.join("my mods").join(m).join("romfs")).unwrap();
+        }
+        // The renamed file wins over an old one, which stays as it is.
+        std::fs::write(dir.join("aoc.ini"), "[mods]\nAOC_MODS_DISABLED = On\n").unwrap();
+        let ini = dir.join("cataclysmera.ini");
+        let text = "[display]\r\nfps60 = 1\r\n[mods]\r\n# mods_order = no\r\nmods_disabled = old\r\nCATACLYSMERA_MODS_DISABLED = \"ACMM|Off|Mod #1\"\r\nmods_dir = my mods\r\n";
+        std::fs::write(&ini, text).unwrap();
+
+        let found = inspect_recomp(&dir).unwrap();
+        assert_eq!(found.mods_dir, dir.join("my mods"));
+        assert_eq!(other_active_mods(&dir, &found.mods_dir, "ACMM"), ["On"]);
+
+        sync_ini_mods(&dir, "ACMM").unwrap();
+        let after = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(read_ini_value(&after, "MODS_DISABLED").unwrap(), "Off|Mod #1");
+        assert_eq!(read_ini_value(&after, "MODS_ORDER").unwrap(), "ACMM");
+        assert!(after.starts_with("[display]\r\nfps60 = 1\r\n") && after.lines().count() == text.lines().count() + 1, "{after}");
+        assert_eq!(std::fs::read_to_string(dir.join("aoc.ini")).unwrap(), "[mods]\nAOC_MODS_DISABLED = On\n");
+        sync_ini_mods(&dir, "ACMM").unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), after);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

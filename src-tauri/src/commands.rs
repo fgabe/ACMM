@@ -1577,7 +1577,7 @@ pub fn detect_recomps() -> Vec<acmm_core::recomp::RecompInstall> {
 #[tauri::command]
 pub fn set_recomp(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<acmm_core::recomp::RecompInstall> {
     let info = acmm_core::recomp::inspect_recomp(std::path::Path::new(&path))
-        .ok_or("That folder doesn't look like a Cataclysm Era installation (no aoc executable or aoc.ini found).")?;
+        .ok_or("That folder doesn't look like a Cataclysm Era installation (no game executable or cataclysmera.ini found).")?;
     let mut start_idx = false;
     {
         let mut s = state.lock();
@@ -1702,9 +1702,9 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                         if result.is_ok() {
                             if s.settings.target_mode == Some(config::TargetMode::Recomp) {
                                 if let Some(root) = &s.settings.recomp_dir
-                                    && let Err(e) = acmm_core::recomp::sync_aoc_ini_mods(root, &s.settings.merged_name)
+                                    && let Err(e) = acmm_core::recomp::sync_ini_mods(root, &s.settings.merged_name)
                                 {
-                                    let line = s.push_log(Level::Warn, format!("Could not update aoc.ini: {e:#}"));
+                                    let line = s.push_log(Level::Warn, format!("Could not update Cataclysm Era's settings: {e:#}"));
                                     let _ = app.emit("log", line);
                                 }
                             } else if let Some(line) = tune_emulator(&s.settings) {

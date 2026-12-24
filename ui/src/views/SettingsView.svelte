@@ -210,7 +210,7 @@
     <section>
       <h2>Output</h2>
       {#if store.isRecomp}
-        <p class="muted">Merged mods go into Cataclysm Era's <span class="mono">mods/</span> folder and are synced with <span class="mono">aoc.ini</span> on Apply.</p>
+        <p class="muted">Merged mods go into Cataclysm Era's <span class="mono">mods/</span> folder and are synced with <span class="mono">cataclysmera.ini</span> on Apply.</p>
         <div class="row wrap-row">
           <button class="btn" onclick={pickOutput}><Icon name="folder" size={15} />Custom folder…</button>
         </div>

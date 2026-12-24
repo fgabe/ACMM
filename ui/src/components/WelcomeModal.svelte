@@ -42,7 +42,7 @@
             <strong>Cataclysm Era (PC Recomp)</strong>
             <span class="tag">Recommended</span>
           </div>
-          <p class="muted">Native PC port with built-in 60+ FPS, resolution scaling, and graphics options. ACMM merges your mods, syncs <span class="mono">aoc.ini</span>, and triggers code rebuilds when needed.</p>
+          <p class="muted">Native PC port with built-in 60+ FPS, resolution scaling, and graphics options. ACMM merges your mods, syncs <span class="mono">cataclysmera.ini</span>, and triggers code rebuilds when needed.</p>
           <div class="actions">
             {#if recomps.length > 0}
               <button class="btn primary" onclick={() => chooseRecomp(recomps[0].root)}>
