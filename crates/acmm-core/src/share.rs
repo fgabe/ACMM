@@ -141,19 +141,31 @@ pub fn plan(p: &SharedProfile, library: &[InstalledMod]) -> Vec<PlannedMod> {
 
 /// Download a shared GameBanana mod with all its options; returns the new mod's id.
 pub fn download_mod(sm: &SharedMod, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String> {
+    let mut id = None;
+    let done = download_files(sm, &mut id, progress);
+    // Half a mod would count as installed the next time this profile is imported.
+    if done.is_err()
+        && let Some(m) = super::mods::load_library().into_iter().find(|m| Some(&m.id) == id.as_ref())
+    {
+        let _ = super::mods::remove_mod(&m);
+    }
+    done
+}
+
+/// `id` is the new mod's as soon as its first file is in.
+fn download_files(sm: &SharedMod, id: &mut Option<String>, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String> {
     let g = sm.gamebanana.as_ref().context("not a GameBanana mod")?;
-    let mut id: Option<String> = None;
     for &file in &g.files {
         let (prepared, modified) = super::gamebanana::prepare_install(g.mod_id, file, progress)?;
         let mut meta = prepared.meta.clone();
         meta.gamebanana = Some(super::mods::GbLink { mod_id: g.mod_id, modified });
-        let target = match &id {
+        let target = match &*id {
             None => InstallTarget::New,
             Some(existing) => InstallTarget::AddOption { id: existing.clone(), part: g.parts },
         };
-        id = Some(super::mods::commit_install(&prepared, &[0], meta, target, Some(file))?);
+        *id = Some(super::mods::commit_install(&prepared, &[0], meta, target, Some(file))?);
     }
-    let id = id.context("the shared mod lists no files")?;
+    let id = id.clone().context("the shared mod lists no files")?;
     // Switch on what the sharer had on.
     if let Some(mut m) = super::mods::load_library().into_iter().find(|m| m.id == id) {
         if g.parts {

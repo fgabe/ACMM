@@ -1061,12 +1061,20 @@ pub fn import_preview(state: State<'_, AppState>, source: String) -> CmdResult<I
     Ok(ImportPreview { mods: acmm_core::share::plan(&p, &s.library), name: p.name, game_version: p.game_version, has_perf: p.perf.is_some() })
 }
 
+#[derive(Serialize)]
+pub struct Imported {
+    profile: String,
+    /// Mods that couldn't be downloaded; the Log says why.
+    failed: Vec<String>,
+}
+
 /// Download what's missing, then create a profile with the shared order and switch to it.
 #[tauri::command]
-pub async fn import_profile(app: AppHandle, source: String, name: String, apply_perf: bool) -> CmdResult<String> {
+pub async fn import_profile(app: AppHandle, source: String, name: String, apply_perf: bool) -> CmdResult<Imported> {
     use acmm_core::share::{plan, Plan};
     let shared = read_shared(&source)?;
     let planned = plan(&shared, &app.state::<AppState>().lock().library);
+    let to_download: Vec<bool> = planned.iter().map(|p| matches!(p.plan, Plan::Download { .. })).collect();
     let app2 = app.clone();
     let shared2 = shared.clone();
     // Download first, without holding the state lock.
@@ -1098,6 +1106,7 @@ pub async fn import_profile(app: AppHandle, source: String, name: String, apply_
     .await
     .map_err(err)?;
     let _ = app.emit("download-progress", ());
+    let failed = ids.iter().zip(&to_download).zip(&shared.mods).filter(|((id, dl), _)| id.is_none() && **dl).map(|(_, sm)| sm.name.clone()).collect();
 
     let state = app.state::<AppState>();
     let mut s = state.lock();
@@ -1126,7 +1135,7 @@ pub async fn import_profile(app: AppHandle, source: String, name: String, apply_
     s.save()?;
     drop(s);
     changed(&app);
-    Ok(profile)
+    Ok(Imported { profile, failed })
 }
 
 // ---------- pre-apply check ----------

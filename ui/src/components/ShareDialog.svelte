@@ -50,10 +50,12 @@
 
   async function doImport() {
     busy = true;
-    const profile = await store.run(() => api.importProfile(source, name, applyPerf));
+    const done = await store.run(() => api.importProfile(source, name, applyPerf));
     busy = false;
-    if (profile) {
-      store.toast('ok', `Imported as profile "${profile}". Apply to use it.`);
+    if (done) {
+      const { profile, failed } = done;
+      if (failed.length) store.toast('warn', `Imported as profile "${profile}" without ${failed.join(', ')}: the download failed, see Log. Import it again to retry.`);
+      else store.toast('ok', `Imported as profile "${profile}". Apply to use it.`);
       close();
     }
   }
