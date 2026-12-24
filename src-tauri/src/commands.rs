@@ -445,6 +445,14 @@ pub fn cancel_changes(app: AppHandle, state: State<'_, AppState>) -> CmdResult<(
     let ids: Vec<String> = s.library.iter().map(|m| m.id.clone()).collect();
     let cur = s.settings.current_profile.clone();
     s.profiles.sync(&ids, &cur);
+    // The variants too, for the mods that count as pending.
+    let choices = s.profiles.applied_selection.get(&cur).cloned().unwrap_or_default();
+    let on: Vec<String> = s.enabled_mods().iter().map(|m| m.id.clone()).collect();
+    for m in s.library.iter_mut().filter(|m| on.contains(&m.id)) {
+        if let Some(c) = choices.get(&m.id).filter(|c| **c != m.meta.selection()) {
+            m.restore_selection(c).map_err(|e| format!("{e:#}"))?;
+        }
+    }
     s.save()?;
     drop(s);
     changed(&app);

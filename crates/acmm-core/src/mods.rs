@@ -156,6 +156,24 @@ impl InstalledMod {
         Ok(())
     }
 
+    /// Go back to a choice [`ModMeta::selection`] described; options removed since stay out of it.
+    pub fn restore_selection(&mut self, selection: &str) -> Result<()> {
+        match selection.strip_prefix("parts-off:") {
+            Some(off) => {
+                self.meta.parts = true;
+                self.meta.parts_off = off.split(',').filter(|d| self.meta.options.iter().any(|o| o.dir == *d)).map(String::from).collect();
+            }
+            None => {
+                self.meta.parts = false;
+                self.meta.parts_off.clear();
+                self.meta.active_option = selection.parse().unwrap_or(0);
+            }
+        }
+        self.save_meta()?;
+        self.contents = scan_active(&self.dir, &self.meta);
+        Ok(())
+    }
+
     /// Use the options as parts (all on) or as variants (pick one).
     pub fn set_parts_mode(&mut self, parts: bool) -> Result<()> {
         self.meta.parts = parts;
@@ -1030,8 +1048,18 @@ mod tests {
         assert_eq!(m.meta.active_option, 1, "the new option becomes active");
         assert!(m.contents.data.contains_key(&k("0x00000002.file")) && !m.contents.data.contains_key(&k("0x00000001.file")));
 
+        let before = m.meta.selection();
         m.set_active_option(0).unwrap();
         assert!(m.contents.data.contains_key(&k("0x00000001.file")));
+        m.set_parts_mode(true).unwrap();
+        m.set_part(1, false).unwrap();
+        let parts = m.meta.selection();
+        m.restore_selection(&before).unwrap();
+        assert!(m.meta.active_option == 1 && !m.meta.parts && m.contents.data.contains_key(&k("0x00000002.file")));
+        m.restore_selection(&parts).unwrap();
+        assert_eq!(m.meta.selection(), parts);
+        assert!(!m.contents.data.contains_key(&k("0x00000002.file")), "the part that was off is off again");
+        m.restore_selection("0").unwrap();
 
         // Replacing option 1 swaps its files.
         let c = prepare_install(&src("1080p-v2", "0x00000003.file")).unwrap();
