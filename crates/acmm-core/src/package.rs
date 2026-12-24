@@ -30,27 +30,43 @@ pub fn safe_name(s: &str) -> String {
     if trimmed.is_empty() { "mod".into() } else { trimmed }
 }
 
+/// Written beside `dest` and renamed when complete, so a failure can't leave half a zip there.
 struct Zip {
-    w: ZipWriter<std::fs::File>,
+    /// None once finished.
+    w: Option<ZipWriter<std::fs::File>>,
     files: usize,
+    tmp: PathBuf,
+    dest: PathBuf,
+}
+
+impl Drop for Zip {
+    fn drop(&mut self) {
+        self.w = None; // Windows can't delete an open file.
+        let _ = std::fs::remove_file(&self.tmp); // Already renamed if it was finished.
+    }
 }
 
 impl Zip {
     fn create(path: &Path) -> Result<Self> {
-        let f = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
-        Ok(Self { w: ZipWriter::new(f), files: 0 })
+        let tmp = path.with_added_extension("part");
+        let f = std::fs::File::create(&tmp).with_context(|| format!("creating {}", path.display()))?;
+        Ok(Self { w: Some(ZipWriter::new(f)), files: 0, tmp, dest: path.to_path_buf() })
     }
 
     fn add(&mut self, name: &str, data: &[u8]) -> Result<()> {
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        self.w.start_file(name, opts)?;
-        self.w.write_all(data)?;
+        let w = self.w.as_mut().context("the zip is already finished")?;
+        w.start_file(name, opts)?;
+        w.write_all(data)?;
         self.files += 1;
         Ok(())
     }
 
-    fn finish(self) -> Result<usize> {
-        self.w.finish()?;
+    fn finish(mut self) -> Result<usize> {
+        if let Some(w) = self.w.take() {
+            w.finish()?;
+        }
+        std::fs::rename(&self.tmp, &self.dest).with_context(|| format!("writing {}", self.dest.display()))?;
         Ok(self.files)
     }
 }
@@ -186,6 +202,14 @@ mod tests {
 
         let report = package(&m, &tmp.join("out"), None).unwrap();
         assert!(report.zip.ends_with("Res Mod.zip"));
+        // A second try that fails leaves the first zip whole and nothing else.
+        let good = std::fs::read(&report.zip).unwrap();
+        let mut broken = m.clone();
+        broken.meta.options.clear();
+        broken.contents.files.insert("romfs/gone".into(), tmp.join("gone"));
+        assert!(package(&broken, &tmp.join("out"), None).is_err());
+        assert_eq!(std::fs::read(&report.zip).unwrap(), good);
+        assert_eq!(std::fs::read_dir(tmp.join("out")).unwrap().count(), 1);
 
         let back = prepare_install(&report.zip).unwrap();
         assert_eq!(back.candidates.len(), 2, "each variant is an option");
