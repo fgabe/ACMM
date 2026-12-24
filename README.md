@@ -153,7 +153,7 @@ npx tauri build                  # release binary + AppImage/.deb (Linux) / inst
 npx tauri build --no-bundle      # release binary only (no AppImage or installer)
 ```
 
-Needs Rust 1.85+, Node 20+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
+Needs Rust 1.93+, Node 20.19+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
 Debian/Ubuntu: `libwebkit2gtk-4.1-dev`). Windows uses the WebView2 runtime that ships with Windows 10/11.
 
 Layout: `crates/acmm-core` (merging and library logic), `src-tauri` (desktop app and CLI),
