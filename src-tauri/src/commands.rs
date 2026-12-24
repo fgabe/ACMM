@@ -1705,6 +1705,7 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     };
     changed(&app);
     let perf_applied = perf.clone();
+    let applied_output = output.clone(); // The setting may change during the merge.
     std::thread::spawn(move || {
         let (tx, rx) = crossbeam_channel::unbounded();
         let app_log = app.clone();
@@ -1767,7 +1768,7 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
                             s.profiles.output = Some(stamps.clone());
                             s.profiles.applied.insert(profile.clone(), order.clone());
                             s.settings.applied_perf = Some(perf_applied.clone());
-                            s.settings.applied_output = s.settings.merged_output();
+                            s.settings.applied_output = Some(applied_output.clone());
                             let _ = s.settings.save();
                             let _ = s.profiles.save();
                         }
