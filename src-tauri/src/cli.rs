@@ -128,6 +128,7 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     } else {
         acmm_core::perf::generate(&settings.perf, config::atmosphere_root(&output).is_some(), &mut |s| println!("{s}"))?
     };
+    let stamps = mods.iter().map(|m| m.meta.stamp(&m.id)).collect();
     let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
@@ -143,7 +144,11 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
         }
     }
     let _ = handle.join();
-    if ok { Ok(()) } else { Err(anyhow::anyhow!("merge failed")) }
+    anyhow::ensure!(ok, "merge failed");
+    // So the app knows which mods the output holds.
+    let mut profiles = config::Profiles::load();
+    profiles.output = Some(stamps);
+    profiles.save()
 }
 
 fn check_dump(path: Option<&String>) -> anyhow::Result<()> {
