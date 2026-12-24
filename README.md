@@ -23,6 +23,12 @@ Normally only one Age of Calamity mod that touches a given `.rdb` file can be ac
 patched `CharacterEditor.rdb`, `RRPreview.rdb` and so on, and the last one loaded wins. This tool rebuilds those
 RDB files from **your own game dump** and merges every enabled mod into one mod folder that the game or emulator loads.
 
+<p align="center">
+  <img src=".github/assets/showcase.webp" alt="The Mods view as a showcase: the selected mod's picture fills the window, with the load order beside it" width="820">
+  <br>
+  <img src=".github/assets/list.webp" alt="The Mods view as a list: a table with conflicts, assets, sizes and patched RDBs for every mod" width="820">
+</p>
+
 ## Features
 
 - Browse Age of Calamity mods on GameBanana in the app: screenshots, descriptions, one-click install
@@ -47,7 +53,8 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 - One-click **Apply** into Ryujinx, yuzu, Suyu, Sudachi, Torzu, Eden or Citron, a custom folder,
   or an Atmosphere SD card (`atmosphere/contents/01002B00111A2000`, executable patches as IPS in
   `atmosphere/exefs_patches/ACMM/`; the 60 FPS patch is emulator-only)
-- Safe output: only files written by the last merge are ever removed (tracked in `.acmm-manifest.json`)
+- Safe output: only files written by the last merge are ever removed (tracked in `.acmm-manifest.json`), and the
+  previous merge stays in place until the new one is complete, so a failed Apply never leaves a half-made mod
 - Package a mod for sharing: a clean zip in the standard mergeable layout (variants as options) with its info,
   preview and a README, plus an optional ready-to-play zip for people without ACMM
 - Extract original game assets by id (decompressed, from the base game, update or DLC), or the originals of
@@ -117,13 +124,33 @@ Installed mods, profiles and settings are stored in:
 Put an empty `portable.txt` next to the executable to store everything in `acmm-data/` beside it instead.
 `ACMM_HOME` overrides both.
 
+The app goes online for GameBanana (browsing, downloads, mod updates) and, at start, to ask GitHub whether a newer ACMM is out.
+
+## Troubleshooting
+
+- **A mod doesn't show up in the game.** Run **Tools → Check mods…** first: it finds assets your game version doesn't
+  have, missing DLC and patches for another build. Then make sure the merged mod is the only one active in your emulator,
+  and that you clicked **Apply** after your last change.
+- **"…already contains a romfs/exefs that wasn't made by ACMM".** The output folder holds another mod. Import it into ACMM
+  and move it away, or pick another folder or merged mod name. ACMM never deletes files it didn't write.
+- **"…is the game or emulator running?"** A file of the previous merge is in use. Close the game and Apply again;
+  the previous merge is still intact.
+- **Apply runs out of space.** The new merge is built next to the old one, so it briefly needs room for both.
+- **"Some of ACMM's files couldn't be read".** A settings, profile or mod file was damaged, for example by a power cut. ACMM
+  keeps it as `….broken-1.json` in the data folder and starts a new one. Your mods' files aren't affected.
+- **The game crashes or a mod looks wrong.** Turn off half of the mods and Apply, then keep halving the group that has the
+  problem until one mod is left.
+
+Asking for help? **Help → Copy report for a bug…** collects your version, mod list and the latest log, without your user
+name or keys. The full log is `acmm.log` in the data folder.
+
 ## Building
 
 ```
 npm install                      # also installs ui/ dependencies
 npx tauri dev                    # run with hot reload
 npx tauri build                  # release binary + AppImage/.deb (Linux) / installer (Windows)
-npx tauri build --no-module      # release binary (No AppImage or installer.)
+npx tauri build --no-bundle      # release binary only (no AppImage or installer)
 ```
 
 Needs Rust 1.85+, Node 20+, and on Linux `webkit2gtk-4.1` (Arch: `pacman -S webkit2gtk-4.1`,
