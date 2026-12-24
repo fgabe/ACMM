@@ -36,6 +36,11 @@ pub fn run(args: &[String]) -> i32 {
         AttachConsole(u32::MAX);
     }
     let result = match args[0].as_str() {
+        // Going on with a default load order could replace a good merge.
+        "list" | "install" | "merge" | "check" | "package" if !config::damaged_files().is_empty() => Err(anyhow::anyhow!(
+            "these files can't be read:\n{}\nOpen ACMM: it keeps a copy of them and starts new ones.",
+            config::damaged_files().iter().map(|p| format!("  {}", p.display())).collect::<Vec<_>>().join("\n")
+        )),
         "list" => list(),
         "install" => install(args.get(1)),
         "merge" => merge(args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1))),

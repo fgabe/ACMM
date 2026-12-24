@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
-use super::config::{mods_dir, read_json, write_json};
+use super::config::{mods_dir, read_json, read_or_set_aside, write_json};
 use super::ktid::Ktid;
 
 const META_FILE: &str = "acmm.json";
@@ -264,6 +264,20 @@ pub fn all_parts(keys: &[BTreeSet<String>]) -> bool {
     keys.len() > 1 && keys.iter().enumerate().all(|(i, a)| keys[i + 1..].iter().all(|b| are_parts(a, b)))
 }
 
+/// What can be told about a mod without its info file: its options are still there as folders.
+fn meta_from_folder(dir: &Path, id: &str) -> ModMeta {
+    let mut dirs: Vec<String> = std::fs::read_dir(dir.join("options"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    dirs.sort();
+    let options = dirs.into_iter().map(|d| ModOption { label: d.clone(), dir: d, gb_file: None }).collect();
+    ModMeta { name: id.into(), options, ..Default::default() }
+}
+
 pub fn load_library() -> Vec<InstalledMod> {
     let mut mods = Vec::new();
     let Ok(read) = std::fs::read_dir(mods_dir()) else { return mods };
@@ -281,7 +295,7 @@ pub fn load_library() -> Vec<InstalledMod> {
         if old_meta.is_file() && !dir.join(META_FILE).exists() {
             let _ = std::fs::rename(&old_meta, dir.join(META_FILE));
         }
-        let meta = read_json::<ModMeta>(&dir.join(META_FILE)).unwrap_or_else(|_| ModMeta { name: id.clone(), ..Default::default() });
+        let meta = read_or_set_aside(&dir.join(META_FILE), &format!("The details of the mod \"{id}\" couldn't be read, so its name, GameBanana link and chosen option are lost.")).unwrap_or_else(|| meta_from_folder(&dir, &id));
         let contents = scan_active(&dir, &meta);
         let mut m = InstalledMod { id, dir, meta, contents };
         // Fill in a missing category. Resolution/graphics mods guessed as "Performance"
@@ -976,5 +990,17 @@ mod tests {
     fn slugs() {
         assert_eq!(slug("Link's  Champion Tunic!"), "link-s-champion-tunic");
         assert_eq!(clean_name("heart_container-oot  style"), "heart container oot style");
+    }
+
+    #[test]
+    fn a_mod_without_readable_info_keeps_its_options() {
+        let dir = std::env::temp_dir().join(format!("acmm-meta-{}", std::process::id()));
+        for opt in ["720p", "1080p"] {
+            std::fs::create_dir_all(dir.join("options").join(opt).join("romfs")).unwrap();
+        }
+        let meta = meta_from_folder(&dir, "some-mod");
+        assert_eq!(meta.options.iter().map(|o| o.dir.as_str()).collect::<Vec<_>>(), ["1080p", "720p"]);
+        assert!(meta_from_folder(&dir.join("options"), "plain").options.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

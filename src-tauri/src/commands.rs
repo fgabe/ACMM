@@ -50,6 +50,8 @@ struct Inner {
     next_token: u64,
     merging: bool,
     log: Vec<LogLine>,
+    /// Unreadable files the user hasn't been told about yet.
+    problems: Vec<String>,
 }
 
 pub struct AppState(Mutex<Inner>);
@@ -75,6 +77,10 @@ impl Inner {
         let ids: Vec<String> = self.library.iter().map(|m| m.id.clone()).collect();
         self.profiles.sync(&ids, &self.settings.current_profile);
         let _ = self.profiles.save();
+        for p in config::take_problems() {
+            self.push_log(Level::Warn, p.clone());
+            self.problems.push(p);
+        }
     }
 
     fn order(&self) -> &Vec<ProfileMod> {
@@ -279,6 +285,12 @@ pub fn get_state(state: State<'_, AppState>) -> Snapshot {
         app_dir: config::app_dir(),
         version: env!("CARGO_PKG_VERSION"),
     }
+}
+
+/// Files that couldn't be read; each is returned once.
+#[tauri::command]
+pub fn take_problems(state: State<'_, AppState>) -> Vec<String> {
+    std::mem::take(&mut state.lock().problems)
 }
 
 #[tauri::command]

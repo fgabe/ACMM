@@ -4,7 +4,7 @@ import { api, type Issue, type DownloadProgress, type InstallPreview, type Insta
 
 export type View = 'mods' | 'browse' | 'performance' | 'settings';
 export type Toast = { id: number; kind: 'ok' | 'warn' | 'error'; text: string };
-export type ConfirmRequest = { title: string; body: string; confirm: string; danger?: boolean; resolve: (ok: boolean) => void };
+export type ConfirmRequest = { title: string; body: string; confirm: string; cancel: string; danger?: boolean; resolve: (ok: boolean) => void };
 export type PromptRequest = { title: string; label: string; value: string; confirm: string; resolve: (v: string | null) => void };
 
 function errorText(e: unknown): string {
@@ -115,6 +115,13 @@ class Store {
         this.bottomTab = 'log';
       }
     });
+    const problems = await api.takeProblems();
+    if (problems.length) {
+      // Not awaited: the app keeps starting behind the dialog.
+      this.confirm("Some of ACMM's files couldn't be read", problems.join('\n\n'), 'Open data folder', false, 'Close').then((open) => {
+        if (open && this.snap) this.run(() => api.openPath(this.snap!.app_dir));
+      });
+    }
     await getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
       if (p.type === 'enter' || p.type === 'over') this.dragOver = true;
@@ -158,8 +165,8 @@ class Store {
     setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 8000 : 4500);
   }
 
-  confirm(title: string, body: string, confirm = 'Confirm', danger = false): Promise<boolean> {
-    return new Promise((resolve) => (this.confirmReq = { title, body, confirm, danger, resolve }));
+  confirm(title: string, body: string, confirm = 'Confirm', danger = false, cancel = 'Cancel'): Promise<boolean> {
+    return new Promise((resolve) => (this.confirmReq = { title, body, confirm, cancel, danger, resolve }));
   }
 
   prompt(title: string, label: string, value = '', confirm = 'OK'): Promise<string | null> {

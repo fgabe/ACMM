@@ -3,7 +3,9 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const TITLE_ID: &str = "01002B00111A2000";
 pub const APP_DIR_NAME: &str = "acmm";
@@ -115,7 +117,7 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        let mut s: Self = read_json(&Self::path()).unwrap_or_default();
+        let mut s: Self = read_or_set_aside(&Self::path(), "Your settings couldn't be read, so they're back to the defaults.").unwrap_or_default();
         s.perf.migrate();
         if let Some(p) = &mut s.applied_perf {
             p.migrate();
@@ -187,7 +189,7 @@ impl Profiles {
     }
 
     pub fn load() -> Self {
-        let mut p: Self = read_json(&Self::path()).unwrap_or_default();
+        let mut p: Self = read_or_set_aside(&Self::path(), "Your profiles couldn't be read, so there's one new profile with every mod on.").unwrap_or_default();
         p.profiles.entry(DEFAULT_PROFILE.into()).or_default();
         p
     }
@@ -313,11 +315,80 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
+/// Files that couldn't be read since the last [`take_problems`], in words for the user.
+static PROBLEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn take_problems() -> Vec<String> {
+    std::mem::take(&mut PROBLEMS.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
+/// Damaged files in the library, without touching them: the command line stops on these and
+/// leaves it to the app to set them aside.
+pub fn damaged_files() -> Vec<PathBuf> {
+    let mods = std::fs::read_dir(mods_dir()).into_iter().flatten().flatten().map(|e| e.path().join("acmm.json"));
+    [Settings::path(), Profiles::path()]
+        .into_iter()
+        .chain(mods)
+        .filter(|p| p.exists() && read_json::<serde_json::Value>(p).is_err())
+        .collect()
+}
+
+/// Read a file ACMM will write again later. `None` if it isn't there; if it's there but
+/// unreadable, it's renamed first so starting fresh can't overwrite it. `what` tells the user
+/// what was lost.
+pub fn read_or_set_aside<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> Option<T> {
+    if !path.exists() {
+        return None;
+    }
+    let error = match read_json(path) {
+        Ok(v) => return Some(v),
+        Err(e) => e,
+    };
+    let kept = (1..).map(|n| path.with_extension(format!("broken-{n}.json"))).find(|p| !p.exists())?;
+    let outcome = match std::fs::rename(path, &kept) {
+        Ok(()) => format!("The file was kept as {}.", kept.display()),
+        Err(e) => format!("The file couldn't be set aside either ({e})."),
+    };
+    PROBLEMS.lock().unwrap_or_else(|p| p.into_inner()).push(format!("{what} {outcome} Details: {:#}", error.root_cause()));
+    None
+}
+
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&serde_json::to_vec_pretty(value)?)?;
+    // On disk before it replaces the old file, or a power cut can leave an empty one.
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_file_is_kept_and_reported() {
+        let dir = std::env::temp_dir().join(format!("acmm-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profiles.json");
+        assert!(read_or_set_aside::<Profiles>(&path, "Missing").is_none());
+
+        for n in 1..=2 {
+            std::fs::write(&path, format!("{{ damaged {n}")).unwrap();
+            assert!(read_or_set_aside::<Profiles>(&path, "Test profiles").is_none());
+            write_json(&path, &Profiles::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join(format!("profiles.broken-{n}.json"))).unwrap(), format!("{{ damaged {n}"));
+        }
+        assert!(read_or_set_aside::<Profiles>(&path, "Test profiles").is_some());
+        // Other tests may add their own; a file that's simply missing is not a problem.
+        let problems = take_problems();
+        assert_eq!(problems.iter().filter(|p| p.starts_with("Test profiles")).count(), 2);
+        assert!(!problems.iter().any(|p| p.starts_with("Missing")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

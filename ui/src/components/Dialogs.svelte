@@ -137,9 +137,9 @@
 {#if store.confirmReq}
   {@const c = store.confirmReq}
   <Modal title={c.title} onclose={() => closeConfirm(false)}>
-    <p>{c.body}</p>
+    <p class="body">{c.body}</p>
     {#snippet footer()}
-      <button class="btn" onclick={() => closeConfirm(false)}>Cancel</button>
+      <button class="btn" onclick={() => closeConfirm(false)}>{c.cancel}</button>
       <button class="btn {c.danger ? 'danger' : 'primary'}" onclick={() => closeConfirm(true)}>{c.confirm}</button>
     {/snippet}
   </Modal>
@@ -165,6 +165,10 @@
 {/if}
 
 <style>
+  .body {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
   .hint {
     margin: 4px 0 0;
     font-size: 12.5px;

@@ -31,6 +31,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::get_log,
+            commands::take_problems,
             commands::get_mod_details,
             commands::get_preview,
             commands::set_enabled,
