@@ -117,7 +117,12 @@ fn merge(profile: Option<&String>) -> anyhow::Result<()> {
     let index = GameIndex::load_or_build(&romfs, false, &mut |s| println!("{s}"))?;
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let perf = acmm_core::perf::generate(&settings.perf, config::atmosphere_root(&output).is_some(), &mut |s| println!("{s}"))?;
+    // Cataclysm Era has its own FPS and resolution settings, so the panel is for emulators only.
+    let perf = if settings.target_mode == Some(config::TargetMode::Recomp) {
+        Default::default()
+    } else {
+        acmm_core::perf::generate(&settings.perf, config::atmosphere_root(&output).is_some(), &mut |s| println!("{s}"))?
+    };
     let job = merger::MergeJob { index, output, mods, perf };
     let handle = std::thread::spawn(move || merger::run(job, tx));
     let mut ok = false;
