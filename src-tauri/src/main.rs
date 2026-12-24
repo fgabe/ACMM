@@ -20,6 +20,7 @@ fn main() {
     }
 
     report::start();
+    std::thread::spawn(acmm_core::mods::remove_leftovers);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

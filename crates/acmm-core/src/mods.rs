@@ -162,7 +162,6 @@ impl InstalledMod {
         ensure!(index < self.meta.options.len(), "no such option");
         ensure!(self.meta.options.len() > 1, "a mod needs at least one option; uninstall it instead");
         let opt = self.meta.options.remove(index);
-        let _ = std::fs::remove_dir_all(self.dir.join("options").join(&opt.dir));
         if self.meta.active_option >= index && self.meta.active_option > 0 {
             self.meta.active_option -= 1;
         }
@@ -171,6 +170,7 @@ impl InstalledMod {
             self.meta.parts_off.clear();
         }
         self.save_meta()?;
+        let _ = std::fs::remove_dir_all(self.dir.join("options").join(&opt.dir));
         self.contents = scan_active(&self.dir, &self.meta);
         Ok(())
     }
@@ -470,15 +470,21 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
         InstallTarget::New => install_new(prepared, &cands, meta, gb_file),
         InstallTarget::AddOption { id, part } => {
             let mut m = load_one(&id)?;
+            // The copying, which can fail, comes before anything in the mod changes.
+            let new: Vec<ModOption> = cands.iter().map(|c| new_option(prepared, c, gb_file)).collect();
+            let dir = |o: &ModOption| m.dir.join("options").join(&o.dir);
+            if let Err(e) = cands.iter().zip(&new).try_for_each(|(c, o)| copy_candidate(c, &dir(o))) {
+                for o in &new {
+                    let _ = std::fs::remove_dir_all(dir(o));
+                }
+                let _ = std::fs::remove_dir(m.dir.join("options")); // Only if it's empty.
+                return Err(e);
+            }
             if m.meta.options.is_empty() {
                 convert_to_options(&mut m)?;
             }
             let first_new = m.meta.options.len();
-            for c in &cands {
-                let opt = new_option(prepared, c, gb_file);
-                copy_candidate(c, &m.dir.join("options").join(&opt.dir))?;
-                m.meta.options.push(opt);
-            }
+            m.meta.options.extend(new);
             // A new part goes on beside the others; a new variant becomes the chosen one.
             if part {
                 m.meta.parts = true;
@@ -502,13 +508,7 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
                 opt.gb_file = gb_file.or(opt.gb_file);
                 m.dir.join("options").join(&opt.dir)
             };
-            for sub in ["romfs", "exefs", "cheats"] {
-                let p = root.join(sub);
-                if p.exists() {
-                    std::fs::remove_dir_all(&p)?;
-                }
-            }
-            copy_candidate(c, &root)?;
+            replace_content(c, &root)?;
             if !meta.version.is_empty() {
                 m.meta.version = meta.version.clone();
             }
@@ -518,6 +518,54 @@ pub fn commit_install(prepared: &PreparedInstall, chosen: &[usize], meta: ModMet
             m.meta.installed_at = now_secs();
             m.save_meta()?;
             Ok(m.id)
+        }
+    }
+}
+
+/// Put a candidate in place of what's in `root`. If anything fails, `root` stays as it was.
+fn replace_content(c: &Candidate, root: &Path) -> Result<()> {
+    const SUBS: [&str; 3] = ["romfs", "exefs", "cheats"];
+    let (new, old) = (root.join(".new"), root.join(".old"));
+    for d in [&new, &old] {
+        if d.exists() {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    let move_subs = |from: &Path, to: &Path| -> Result<()> {
+        std::fs::create_dir_all(to)?;
+        for sub in SUBS.iter().filter(|s| from.join(s).exists()) {
+            std::fs::rename(from.join(sub), to.join(sub)).with_context(|| format!("replacing {}", root.join(sub).display()))?;
+        }
+        Ok(())
+    };
+    let result = copy_candidate(c, &new).and_then(|()| {
+        move_subs(root, &old).and_then(|()| move_subs(&new, root)).inspect_err(|_| {
+            for sub in SUBS.iter().filter(|s| old.join(s).exists()) {
+                let _ = std::fs::remove_dir_all(root.join(sub));
+                let _ = std::fs::rename(old.join(sub), root.join(sub));
+            }
+        })
+    });
+    let _ = std::fs::remove_dir_all(&new);
+    if result.is_ok() {
+        let _ = std::fs::remove_dir_all(&old);
+    } else {
+        let _ = std::fs::remove_dir(&old); // Kept if something couldn't be put back.
+    }
+    result
+}
+
+/// Delete unpacked archives and half-made mods left behind when the app was killed. Only old
+/// ones: another ACMM (or its command line) may be installing right now.
+pub fn remove_leftovers() {
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+    for (dir, prefixes) in [(mods_dir(), &[STAGING_PREFIX][..]), (super::config::cache_dir(), &["extract-", "package-", "testmod-"][..])] {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let ours = prefixes.iter().any(|p| e.file_name().to_string_lossy().starts_with(p));
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > DAY));
+            if ours && old {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
         }
     }
 }
@@ -782,6 +830,8 @@ fn extract_rar(src: &Path, dest: &Path) -> Result<()> {
         ("7z", &["x", "-y", &out_flag, &src_str]),
         ("7zz", &["x", "-y", &out_flag, &src_str]),
         ("bsdtar", &["-xf", &src_str, "-C", &dest_str]),
+        // Windows' own tar is bsdtar.
+        ("tar", &["-xf", &src_str, "-C", &dest_str]),
     ];
     for (bin, args) in attempts {
         let mut cmd = std::process::Command::new(bin);
@@ -1003,5 +1053,37 @@ mod tests {
         assert_eq!(meta.options.iter().map(|o| o.dir.as_str()).collect::<Vec<_>>(), ["1080p", "720p"]);
         assert!(meta_from_folder(&dir.join("options"), "plain").options.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_install_leaves_the_mod_as_it_was() {
+        let tmp = std::env::temp_dir().join(format!("acmm-failed-{}", unique_suffix()));
+        std::fs::create_dir_all(tmp.join("Mod/romfs/asset/data")).unwrap();
+        std::fs::write(tmp.join("Mod/romfs/asset/data/0x00000001.file"), b"old").unwrap();
+        let good = prepare_install(&tmp.join("Mod")).unwrap();
+        std::fs::create_dir_all(tmp.join("Next/romfs/asset/data")).unwrap();
+        std::fs::write(tmp.join("Next/romfs/asset/data/0x00000002.file"), b"new").unwrap();
+        let mut bad = prepare_install(&tmp.join("Next")).unwrap();
+        bad.candidates[0].exefs = Some(tmp.join("gone"));
+
+        let id = commit_install(&good, &[0], good.meta.clone(), InstallTarget::New, None).unwrap();
+        let files = |id: &str| {
+            let dir = mods_dir().join(id);
+            WalkDir::new(&dir).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.path().strip_prefix(&dir).unwrap().to_path_buf()).collect::<BTreeSet<_>>()
+        };
+        let before = files(&id);
+        for target in [InstallTarget::Replace { id: id.clone(), option: 0 }, InstallTarget::AddOption { id: id.clone(), part: false }] {
+            commit_install(&bad, &[0], bad.meta.clone(), target, None).unwrap_err();
+            assert_eq!(files(&id), before);
+            assert_eq!(load_one(&id).unwrap().contents.data.len(), 1);
+        }
+        // The same replacement without the fault leaves nothing of the old files.
+        bad.candidates[0].exefs = None;
+        commit_install(&bad, &[0], bad.meta.clone(), InstallTarget::Replace { id: id.clone(), option: 0 }, None).unwrap();
+        assert_eq!(files(&id).iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect::<Vec<_>>(), ["acmm.json", "romfs/asset/data/0x00000002.file"]);
+        bad.candidates[0].exefs = Some(tmp.join("gone"));
+        assert!(commit_install(&bad, &[0], bad.meta.clone(), InstallTarget::New, None).is_err());
+        remove_mod(&load_one(&id).unwrap()).unwrap();
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 }
