@@ -1831,7 +1831,35 @@ pub fn open_path(path: String) -> CmdResult<()> {
     if !p.exists() {
         return Err(format!("{} doesn't exist yet", p.display()));
     }
-    tauri_plugin_opener::open_path(p, None::<&str>).map_err(err)
+    if in_appimage() { xdg_open(p.as_os_str()) } else { tauri_plugin_opener::open_path(p, None::<&str>).map_err(err) }
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> CmdResult<()> {
+    // Mods and GameBanana pages bring their own links: never let one start a program.
+    let lower = url.to_ascii_lowercase();
+    if !["https://", "http://", "mailto:"].iter().any(|s| lower.starts_with(s)) {
+        return Err(format!("{url} isn't a web link"));
+    }
+    if in_appimage() { xdg_open(url.as_ref()) } else { tauri_plugin_opener::open_url(url, None::<&str>).map_err(err) }
+}
+
+fn in_appimage() -> bool {
+    std::env::var_os("APPDIR").is_some()
+}
+
+/// What the opener plugin does on Linux, but without the AppImage's library paths.
+fn xdg_open(target: &std::ffi::OsStr) -> CmdResult<()> {
+    use std::process::Stdio;
+    let mut child = acmm_core::process::command("xdg-open")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Couldn't start xdg-open: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 // ---------- app menu entry ----------

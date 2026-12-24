@@ -90,6 +90,7 @@ fn main() {
             commands::apply,
             commands::clear_output,
             commands::open_path,
+            commands::open_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ACMM");

@@ -2,7 +2,7 @@
   import { open, save } from '@tauri-apps/plugin-dialog';
   import Modal from './Modal.svelte';
   import Icon from '../lib/Icon.svelte';
-  import { api, type ImportPreview } from '../lib/api';
+  import { api, fileFilter, type ImportPreview } from '../lib/api';
   import { store } from '../lib/store.svelte';
 
   const mode = $derived(store.shareMode);
@@ -44,7 +44,7 @@
   }
 
   async function openFile() {
-    const p = await open({ title: 'Open a shared profile', filters: [{ name: 'ACMM profile', extensions: ['acmm', 'json'] }] });
+    const p = await open({ title: 'Open a shared profile', filters: fileFilter('ACMM profile', 'acmm', 'json') });
     if (p) await load(p);
   }
 

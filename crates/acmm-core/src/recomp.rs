@@ -6,7 +6,6 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RecompInstall {
@@ -229,7 +228,7 @@ pub fn launch_recomp(recomp_root: &Path, rebuild: bool) -> Result<()> {
         allow_rebuild(recomp_root)?;
     }
     let exe = find_exe(recomp_root).context("Could not find the Cataclysm Era executable (aoc / aoc.exe)")?;
-    Command::new(&exe)
+    crate::process::command(&exe)
         .current_dir(recomp_root)
         .spawn()
         .with_context(|| format!("launching {}", exe.display()))?;

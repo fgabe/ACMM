@@ -65,7 +65,7 @@ pub fn hardware() -> Hardware {
 }
 
 fn nvidia_gpu() -> Option<(Option<String>, Option<u64>)> {
-    let mut cmd = std::process::Command::new("nvidia-smi");
+    let mut cmd = crate::process::command("nvidia-smi");
     cmd.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
     #[cfg(windows)]
     {

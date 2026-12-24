@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api } from '../lib/api';
+  import { api, fileFilter } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
 
@@ -39,12 +39,12 @@
   }
 
   async function pickFiles() {
-    const picked = await open({ title: 'Choose your game files (base game, update, DLC)', multiple: true, filters: [{ name: 'Switch games', extensions: ['xci', 'nsp'] }] });
+    const picked = await open({ title: 'Choose your game files (base game, update, DLC)', multiple: true, filters: fileFilter('Switch games', 'xci', 'nsp') });
     if (picked?.length) await useFiles(picked);
   }
 
   async function pickKeys() {
-    const k = await open({ title: 'Choose prod.keys', filters: [{ name: 'Keys', extensions: ['keys'] }] });
+    const k = await open({ title: 'Choose prod.keys', filters: fileFilter('Keys', 'keys') });
     if (k) keysPath = k;
   }
 

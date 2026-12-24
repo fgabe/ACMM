@@ -2,7 +2,7 @@
   import { fade } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { open } from '@tauri-apps/plugin-dialog';
-  import { api, CATEGORIES, humanSize, PERF_SOURCE_MODS, type Conflict, type ModDetails, type ModMeta, type ModRow } from '../lib/api';
+  import { api, fileFilter, CATEGORIES, humanSize, PERF_SOURCE_MODS, type Conflict, type ModDetails, type ModMeta, type ModRow } from '../lib/api';
   import * as act from '../lib/actions';
   import Icon from '../lib/Icon.svelte';
   import ApplyBar from '../components/ApplyBar.svelte';
@@ -253,14 +253,14 @@
   const partsOn = (m: { parts_on: boolean[] }) => m.parts_on.filter(Boolean).length;
 
   async function addOptionFromFile(id: string) {
-    const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z', 'rar'] }] });
+    const picked = await open({ title: 'Add an option from an archive', filters: fileFilter('Mod archives', 'zip', '7z', 'rar') });
     if (picked) store.queueInstall(picked, id);
   }
 
   async function setImage() {
     if (!sel) return;
     const id = sel.id;
-    const img = await open({ title: 'Choose a preview image', filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    const img = await open({ title: 'Choose a preview image', filters: fileFilter('Images', 'png', 'jpg', 'jpeg', 'webp') });
     if (img) await store.run(() => api.setPreviewImage(id, img));
   }
 

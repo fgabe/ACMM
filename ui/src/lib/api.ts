@@ -252,7 +252,11 @@ export const api = {
   apply: () => invoke<void>('apply'),
   clearOutput: () => invoke<number>('clear_output'),
   openPath: (path: string) => invoke<void>('open_path', { path }),
+  openUrl: (url: string) => invoke<void>('open_url', { url }),
 };
+
+/** File dialog filter. Linux tells .XCI from .xci, so list both. */
+export const fileFilter = (name: string, ...extensions: string[]) => [{ name, extensions: extensions.flatMap((e) => [e, e.toUpperCase()]) }];
 
 /** Same list as acmm-core's category::CATEGORIES. */
 export const CATEGORIES = ['Performance', 'Graphics', 'Quality of life', 'Gameplay', 'Costumes', 'Weapons', 'Characters', 'Enemies', 'Audio', 'Interface', 'Other'];

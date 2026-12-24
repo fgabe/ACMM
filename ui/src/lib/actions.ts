@@ -1,11 +1,10 @@
 // User actions shared by menus, toolbars and panels.
 import { open } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { api } from './api';
+import { api, fileFilter } from './api';
 import { store } from './store.svelte';
 
 export async function installArchives() {
-  const picked = await open({ title: 'Install mod archive', multiple: true, filters: [{ name: 'Mod archives', extensions: ['zip', '7z', 'rar'] }] });
+  const picked = await open({ title: 'Install mod archive', multiple: true, filters: fileFilter('Mod archives', 'zip', '7z', 'rar') });
   for (const p of picked ?? []) store.queueInstall(p);
 }
 
@@ -65,7 +64,7 @@ export async function clearOutput() {
 }
 
 export function openLink(url: string) {
-  store.run(() => openUrl(url));
+  store.run(() => api.openUrl(url));
 }
 
 export function openFolder(path: string | null | undefined) {

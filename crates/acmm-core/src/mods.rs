@@ -877,7 +877,7 @@ fn extract_rar(src: &Path, dest: &Path) -> Result<()> {
         // Don't mistake what a failed tool left behind for the next one's work.
         std::fs::remove_dir_all(dest)?;
         std::fs::create_dir_all(dest)?;
-        let mut cmd = std::process::Command::new(bin);
+        let mut cmd = crate::process::command(bin);
         cmd.args(*args).stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
@@ -986,7 +986,8 @@ mod tests {
                 assert!(std::fs::read_dir(&out).unwrap().next().is_none(), "the first mod's files are still there");
             }
             // Windows has its own tool; a bare Linux may have none that reads RAR.
-            Err(e) => assert!(!cfg!(windows), "{e}"),
+            Err(e) if cfg!(windows) => panic!("{e}"),
+            Err(_) => {}
         }
         std::fs::remove_dir_all(&tmp).unwrap();
     }
