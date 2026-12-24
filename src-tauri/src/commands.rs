@@ -1087,39 +1087,49 @@ pub async fn import_profile(app: AppHandle, source: String, name: String, apply_
     use acmm_core::share::{plan, Plan};
     let shared = read_shared(&source)?;
     let planned = plan(&shared, &app.state::<AppState>().lock().library);
-    let to_download: Vec<bool> = planned.iter().map(|p| matches!(p.plan, Plan::Download { .. })).collect();
-    let app2 = app.clone();
-    let shared2 = shared.clone();
+    // Position in the profile and GameBanana page of each mod to download.
+    let (to_download, pages): (Vec<usize>, Vec<u64>) =
+        planned.iter().enumerate().filter_map(|(i, p)| if let Plan::Download { mod_id, .. } = p.plan { Some((i, mod_id)) } else { None }).unzip();
+    let mut ids: Vec<Option<String>> = Vec::new();
+    for pm in &planned {
+        ids.push(if let Plan::Installed { id } = &pm.plan { Some(id.clone()) } else { None });
+        if matches!(pm.plan, Plan::Missing) {
+            log(&app, Level::Warn, format!("{} isn't on GameBanana; left out", pm.name));
+        }
+    }
+    let (app2, shared2, positions) = (app.clone(), shared.clone(), to_download.clone());
     // Download first, without holding the state lock.
-    let ids: Vec<Option<String>> = tauri::async_runtime::spawn_blocking(move || {
-        planned
-            .iter()
-            .zip(&shared2.mods)
-            .map(|(pm, sm)| match &pm.plan {
-                Plan::Installed { id } => Some(id.clone()),
-                Plan::Download { .. } => match acmm_core::share::download_mod(sm, &mut |file, received, total| {
-                    let _ = app2.emit("download-progress", DownloadProgress { file: file.to_string(), received, total });
-                }) {
-                    Ok(id) => {
-                        log(&app2, Level::Success, format!("Downloaded {}", sm.name));
-                        Some(id)
-                    }
-                    Err(e) => {
-                        log(&app2, Level::Error, format!("Couldn't download {}: {e:#}", sm.name));
-                        None
-                    }
-                },
-                Plan::Missing => {
-                    log(&app2, Level::Warn, format!("{} isn't on GameBanana; left out", sm.name));
-                    None
-                }
-            })
-            .collect()
+    let downloaded = tauri::async_runtime::spawn_blocking(move || {
+        let count = positions.len();
+        // Finished mods, and how far each file is as a share of the whole import.
+        let state = Mutex::new((0, HashMap::<(usize, String), f64>::new()));
+        acmm_core::share::in_parallel(&pages, |i| {
+            let sm = &shared2.mods[positions[i]];
+            let files = sm.gamebanana.as_ref().map_or(1, |g| g.files.len()).max(1);
+            let result = acmm_core::share::download_mod(sm, &mut |file, received, total| {
+                let mut st = state.lock().unwrap_or_else(|p| p.into_inner());
+                st.1.insert((i, file.to_string()), received as f64 / total.max(1) as f64 / (files * count) as f64);
+                let label = if count == 1 { file.to_string() } else { format!("mods, {} of {count} done", st.0) };
+                let _ = app2.emit("download-progress", DownloadProgress { file: label, received: (st.1.values().sum::<f64>() * 1000.0) as u64, total: 1000 });
+            });
+            state.lock().unwrap_or_else(|p| p.into_inner()).0 += 1;
+            match &result {
+                Ok(_) => log(&app2, Level::Success, format!("Downloaded {}", sm.name)),
+                Err(e) => log(&app2, Level::Error, format!("Couldn't download {}: {e:#}", sm.name)),
+            }
+            result.ok()
+        })
     })
     .await
     .map_err(err)?;
     let _ = app.emit("download-progress", ());
-    let failed = ids.iter().zip(&to_download).zip(&shared.mods).filter(|((id, dl), _)| id.is_none() && **dl).map(|(_, sm)| sm.name.clone()).collect();
+    let mut failed = Vec::new();
+    for (i, id) in to_download.into_iter().zip(downloaded) {
+        if id.is_none() {
+            failed.push(shared.mods[i].name.clone());
+        }
+        ids[i] = id;
+    }
 
     let state = app.state::<AppState>();
     let mut s = state.lock();

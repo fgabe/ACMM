@@ -5,6 +5,8 @@
 use anyhow::{bail, ensure, Context, Result};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use super::config::ProfileMod;
 use super::mods::{InstallTarget, InstalledMod};
@@ -139,6 +141,34 @@ pub fn plan(p: &SharedProfile, library: &[InstalledMod]) -> Vec<PlannedMod> {
         .collect()
 }
 
+/// Run `work` for every key's position, up to 3 at once, and return the results in order. The
+/// same key never runs twice at once: mods from one page may share files.
+pub fn in_parallel<R: Send>(keys: &[u64], work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    const AT_ONCE: usize = 3;
+    let mut groups: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (i, k) in keys.iter().enumerate() {
+        groups.entry(*k).or_default().push(i);
+    }
+    let queue = Mutex::new(groups.into_values());
+    let done = Mutex::new(Vec::with_capacity(keys.len()));
+    std::thread::scope(|s| {
+        for _ in 0..AT_ONCE {
+            s.spawn(|| {
+                loop {
+                    let Some(group) = queue.lock().unwrap().next() else { break };
+                    for i in group {
+                        let r = work(i);
+                        done.lock().unwrap().push((i, r));
+                    }
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
 /// Download a shared GameBanana mod with all its options; returns the new mod's id.
 pub fn download_mod(sm: &SharedMod, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String> {
     let mut id = None;
@@ -213,22 +243,44 @@ mod tests {
     #[test]
     #[ignore]
     fn live_import_downloads_with_options() {
-        let page = crate::gamebanana::mod_page(547943).unwrap(); // Hollow Terrako
+        let page = crate::gamebanana::mod_page(699911).unwrap(); // Invisible Hylian Shield
         let files: Vec<u64> = page.files.iter().map(|f| f.id).collect();
         let shared = SharedMod {
             name: page.summary.name.clone(),
             version: String::new(),
             enabled: true,
-            gamebanana: Some(SharedGb { mod_id: 547943, files: files.clone(), active_file: files.last().copied(), parts: false, off_files: vec![] }),
+            gamebanana: Some(SharedGb { mod_id: 699911, files: files.clone(), active_file: files.last().copied(), parts: false, off_files: vec![] }),
         };
         let id = download_mod(&shared, &mut |_, _, _| {}).unwrap();
         let m = crate::mods::load_library().into_iter().find(|m| m.id == id).unwrap();
-        assert_eq!(m.meta.gamebanana.as_ref().unwrap().mod_id, 547943);
+        assert_eq!(m.meta.gamebanana.as_ref().unwrap().mod_id, 699911);
         assert_eq!(m.meta.options.len(), files.len());
         assert_eq!(m.meta.options[m.meta.active_option].gb_file, files.last().copied());
         assert!(!m.contents.data.is_empty(), "the mod's assets were installed");
         eprintln!("installed {} with {} option(s), category {}", m.meta.name, files.len(), m.meta.category);
         crate::mods::remove_mod(&m).unwrap();
+    }
+
+    #[test]
+    fn parallel_work_keeps_its_order_and_never_doubles_a_key() {
+        let keys = [5, 1, 5, 2, 3, 5];
+        let running = Mutex::new(Vec::new());
+        let most = Mutex::new(0);
+        let out = in_parallel(&keys, |i| {
+            {
+                let mut r = running.lock().unwrap();
+                assert!(!r.contains(&keys[i]));
+                r.push(keys[i]);
+                let mut most = most.lock().unwrap();
+                *most = r.len().max(*most);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            running.lock().unwrap().retain(|k| *k != keys[i]);
+            i
+        });
+        assert_eq!(out, [0, 1, 2, 3, 4, 5]);
+        assert!((2..=3).contains(&*most.lock().unwrap()));
+        assert!(in_parallel(&[], |i| i).is_empty());
     }
 
     #[test]
