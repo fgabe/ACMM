@@ -372,9 +372,10 @@ fn eq_ic(c: &Component, name: &str) -> bool {
 }
 
 /// Everything under a folder except what macOS adds to zips: `__MACOSX` mirrors the whole mod
-/// with tiny `._name` files that would pass for its own.
+/// with tiny `._name` files that would pass for its own. Sorted, so a mod's variants come in
+/// the same order on every system.
 fn walk(w: WalkDir) -> walkdir::FilterEntry<walkdir::IntoIter, fn(&walkdir::DirEntry) -> bool> {
-    w.into_iter().filter_entry(|e| {
+    w.sort_by_file_name().into_iter().filter_entry(|e| {
         let name = e.file_name().to_string_lossy();
         e.depth() == 0 || !(name == "__MACOSX" || name == ".DS_Store" || name.starts_with("._"))
     })
@@ -988,6 +989,18 @@ mod tests {
             Err(e) => assert!(!cfg!(windows), "{e}"),
         }
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn variants_come_in_name_order() {
+        let tmp = std::env::temp_dir().join(format!("acmm-order-{}", unique_suffix()));
+        let names = ["m", "c", "z", "a", "k", "b", "y", "d"];
+        for n in names {
+            std::fs::create_dir_all(tmp.join(n).join("romfs/asset")).unwrap();
+        }
+        let found: Vec<String> = find_candidates(&tmp).into_iter().map(|c| c.label).collect();
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(found, ["a", "b", "c", "d", "k", "m", "y", "z"]);
     }
 
     #[test]
