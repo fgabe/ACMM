@@ -191,7 +191,14 @@ fn load_source(src: Source, log: &mut dyn FnMut(String)) -> Result<Vec<Pchtxt>> 
     read_patches(&zip_path, src)
 }
 
+/// A download that can't be read is deleted, so the next try fetches it again.
 fn read_patches(zip_path: &std::path::Path, src: Source) -> Result<Vec<Pchtxt>> {
+    parse_patches(zip_path, src).inspect_err(|_| {
+        let _ = std::fs::remove_file(zip_path);
+    })
+}
+
+fn parse_patches(zip_path: &std::path::Path, src: Source) -> Result<Vec<Pchtxt>> {
     let file = std::fs::File::open(zip_path)?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).context("cached patch archive is damaged; it will be downloaded again")?;
     let mut out = Vec::new();
@@ -350,6 +357,14 @@ mod tests {
         // His 21:9 patch uses 2580×1080: 884281D2.
         assert_eq!(resolution_writes(tmpl, 2580, 1080).unwrap()[0].bytes, vec![0x88, 0x42, 0x81, 0xD2]);
         assert!(resolution_writes(tmpl, 100, 100).is_err());
+    }
+
+    #[test]
+    fn a_damaged_download_is_deleted() {
+        let zip = std::env::temp_dir().join(format!("acmm-perf-{}.zip", std::process::id()));
+        std::fs::write(&zip, b"not a zip").unwrap();
+        assert!(read_patches(&zip, Source::ResTemplate).is_err());
+        assert!(!zip.exists());
     }
 
     #[test]
