@@ -199,9 +199,9 @@
         {#if PERF_SOURCE_MODS.includes(page.summary.id)}
           <div class="notice perf">
             {#if store.isRecomp}
-              This mod's FPS/graphics patches are handled natively by <strong>Cataclysm Era</strong> and are not needed in Recomp mode.
+              <span>This mod's FPS/graphics patches are handled natively by <strong>Cataclysm Era</strong> and are not needed in Recomp mode.</span>
             {:else}
-              This mod powers the <strong>Performance panel</strong>. There's nothing to install: the panel downloads the files it needs when you Apply, and picks up the author's updates automatically.
+              <span>This mod powers the <strong>Performance panel</strong>. There's nothing to install: the panel downloads the files it needs when you Apply, and picks up the author's updates automatically.</span>
               <button class="btn primary" onclick={() => (store.view = 'performance')}><Icon name="performance" size={15} />Open Performance panel</button>
             {/if}
           </div>

@@ -55,6 +55,10 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* Too tall for the window: scroll, instead of squashing the rows. */
+  .body > :global(*) {
+    flex-shrink: 0;
+  }
   .footer {
     display: flex;
     justify-content: flex-end;
