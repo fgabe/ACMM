@@ -253,7 +253,7 @@
   const partsOn = (m: { parts_on: boolean[] }) => m.parts_on.filter(Boolean).length;
 
   async function addOptionFromFile(id: string) {
-    const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
+    const picked = await open({ title: 'Add an option from an archive', filters: [{ name: 'Mod archives', extensions: ['zip', '7z', 'rar'] }] });
     if (picked) store.queueInstall(picked, id);
   }
 
@@ -635,7 +635,7 @@
       <div class="empty">
         <img src={emblem} alt="" width="150" height="150" />
         <h2>No mods yet</h2>
-        <p>Drop a .zip, .7z or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
+        <p>Drop a .zip, .7z, .rar or mod folder onto this window, or use <strong>Install…</strong>. Mods already in your emulator can be imported from <strong>File → Import mods from a folder</strong>.</p>
         <div class="row-btns">
           <button class="btn primary" onclick={act.installArchives}><Icon name="plus" size={16} />Install mod</button>
           <button class="btn" onclick={() => act.importFolder()}>Import folder…</button>

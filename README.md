@@ -33,7 +33,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 - Browse Age of Calamity mods on GameBanana in the app: screenshots, descriptions, one-click install
   (MD5-checked downloads) and update notifications
-- Install mods from `.zip`, `.7z` or folders, or drag and drop them onto the window. Recognises every
+- Install mods from `.zip`, `.7z`, `.rar` or folders, or drag and drop them onto the window. Recognises every
   layout used on GameBanana: `romfs/…`, `data/0x….file` and extracted `data/<hex>.g1t`-style assets
 - Mod options: downloads with several variants (720p / 1080p / 1440p…) install as one mod whose active
   option you can switch, and GameBanana updates replace the matching option in place
@@ -63,7 +63,7 @@ RDB files from **your own game dump** and merges every enabled mod into one mod 
 
 ## Setup
 
-1. Start ACMM and open **Settings → Game files**.
+1. Start ACMM. A short guide walks you through this the first time, and everything in it is also in **Settings**.
 2. Pick your own **`.xci` / `.nsp`** of the game with the latest update (a combined XCI with the update
    works, or the base game and the update NSP together) and your **`prod.keys`**. Files and keys your
    emulator already knows about are offered automatically.
@@ -105,7 +105,7 @@ DLC assets are listed in the update's RDBs, so mods for DLC content merge like a
 ```
 acmm                      # start the GUI
 acmm list                 # list mods in the current profile
-acmm install <zip|7z|dir> # install a mod
+acmm install <zip|7z|rar|dir> # install a mod
 acmm merge [--profile P]  # merge with the settings saved by the GUI
 acmm check                # report problems with the enabled mods
 acmm package <mod> [--out DIR] [--standalone]   # zip a mod for sharing
@@ -142,7 +142,7 @@ The app goes online for GameBanana (browsing, downloads, mod updates) and, at st
   problem until one mod is left.
 
 Asking for help? **Help → Copy report for a bug…** collects your version, mod list and the latest log, without your user
-name or keys. The full log is `acmm.log` in the data folder.
+name or keys. Paste it into a [bug report](https://github.com/fgabe/ACMM/issues/new?template=bug.yml). The full log is `acmm.log` in the data folder.
 
 ## Building
 

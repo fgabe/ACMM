@@ -59,6 +59,8 @@ class Store {
   aboutOpen = $state(false);
   /** The bug report being shown, before it's copied. */
   report = $state<string | null>(null);
+  /** The setup guide: opens by itself until "how you play" is answered. */
+  setupOpen = $state(false);
   shareMode = $state<'export' | 'import' | null>(null);
   /** Mod being packaged for sharing. */
   packageId = $state<string | null>(null);
@@ -93,6 +95,7 @@ class Store {
     if (['mods', 'browse', 'performance', 'settings'].includes(hash)) this.view = hash;
     if (this.isRecomp && this.view === 'performance') this.view = 'mods';
     if (!this.snap?.settings.romfs) this.view = 'settings';
+    if (this.snap?.settings.target_mode === null) this.setupOpen = true;
     if (hash === ('check' as View)) setTimeout(() => this.runCheck(), 1500);
     if (hash === ('about' as View)) this.aboutOpen = true;
     this.selectedId = this.mods[0]?.id ?? null;
