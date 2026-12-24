@@ -118,7 +118,7 @@ impl Asset {
 
 /// Undo KT's chunked zlib: `[u32 compressed size][zlib stream]` repeated.
 fn decompress_chunked(data: &[u8], expected: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(expected);
+    let mut out = Vec::with_capacity(expected.min(64 << 20)); // The size comes from the file, which may be damaged.
     let mut p = 0usize;
     while out.len() < expected && p + 4 <= data.len() {
         let size = u32::from_le_bytes(data[p..p + 4].try_into().unwrap()) as usize;

@@ -1465,7 +1465,6 @@ pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) 
             return Err("Still reading the game files; try again in a moment.".into());
         }
         s.index_loading = true;
-        s.index = None;
     }
     changed(&app);
     let app2 = app.clone();
@@ -1473,20 +1472,24 @@ pub async fn set_game_files(app: AppHandle, files: Vec<PathBuf>, keys: PathBuf) 
         acmm_core::nx::GameSource::extract(files, keys, &mut |m| log(&app2, Level::Info, m))
     })
     .await
-    .map_err(err)?;
+    .unwrap_or_else(|e| Err(e.into()));
     {
         let state = app.state::<AppState>();
         let mut s = state.lock();
         s.index_loading = false;
         match &result {
             Ok(src) => {
+                s.index = None;
                 s.settings.romfs = Some(acmm_core::nx::GameSource::romfs_dir());
                 s.settings.game_source = Some(src.clone());
                 s.save()?;
             }
-            Err(e) => s.index_error = Some(format!("{e:#}")),
+            // The game read before, if any, still works.
+            Err(e) if s.index.is_none() => s.index_error = Some(format!("{e:#}")),
+            Err(_) => {}
         }
     }
+    changed(&app);
     let src = result.map_err(|e| format!("{e:#}"))?;
     log(&app, Level::Success, format!("Read game version {} from {} file(s)", src.version.as_deref().unwrap_or("?"), src.files.len()));
     index_thread(app, true);

@@ -797,6 +797,20 @@ pub fn extract_rdbs(game: &GameFiles, dest: &Path, log: &mut dyn FnMut(String)) 
     Ok(Extracted { romfs: dest.to_path_buf(), version: game.display_version(), build_id: game.main_build_id().ok(), rdbs: files.len() })
 }
 
+/// [`extract_rdbs`], but what's in `dest` stays until everything has been read.
+fn extract_replacing(game: &GameFiles, dest: &Path, log: &mut dyn FnMut(String)) -> Result<Extracted> {
+    let new = dest.with_extension("new");
+    if new.exists() {
+        std::fs::remove_dir_all(&new)?;
+    }
+    let x = extract_rdbs(game, &new, log)?;
+    if dest.exists() {
+        std::fs::remove_dir_all(dest)?;
+    }
+    std::fs::rename(&new, dest)?;
+    Ok(Extracted { romfs: dest.to_path_buf(), ..x })
+}
+
 /// Game files the user picked, and what was read from them.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameSource {
@@ -839,11 +853,7 @@ impl GameSource {
     /// Read the game from `files` and extract what the merger needs into the cache.
     pub fn extract(files: Vec<PathBuf>, keys: PathBuf, log: &mut dyn FnMut(String)) -> Result<Self> {
         let game = GameFiles::open(&files, &Keys::load(&keys)?)?;
-        let dir = Self::romfs_dir();
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-        }
-        let x = extract_rdbs(&game, &dir, log)?;
+        let x = extract_replacing(&game, &Self::romfs_dir(), log)?;
         let dlc_packs = game.dlc_packs();
         if !dlc_packs.is_empty() {
             log(format!("DLC found: pack {}", dlc_packs.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")));
@@ -1186,6 +1196,20 @@ mod tests {
         assert_eq!(std::fs::read(d.0.join("out/asset/B.RDB")).unwrap(), b"second");
         assert_eq!((x.version.as_deref(), x.build_id.as_deref()), (Some("1.10.0"), Some("02".repeat(20).as_str())));
         assert_eq!(game.dlc_packs(), [2]);
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_tables_from_before() {
+        let d = Dir::new("replace");
+        let out = d.0.join("romfs");
+        std::fs::create_dir_all(out.join("asset")).unwrap();
+        std::fs::write(out.join("asset/Old.rdb"), b"old").unwrap();
+        let update_only = GameFiles::open(&[d.file("u.nsp", &pfs0(&[("u.nca", &update())]))], &keys()).unwrap();
+        assert!(extract_replacing(&update_only, &out, &mut |_| {}).is_err());
+        assert_eq!(std::fs::read(out.join("asset/Old.rdb")).unwrap(), b"old");
+        let game = GameFiles::open(&[d.file("b.nsp", &pfs0(&[("a.nca", &base())]))], &keys()).unwrap();
+        assert_eq!(extract_replacing(&game, &out, &mut |_| {}).unwrap().romfs, out);
+        assert!(out.join("asset/A.rdb").is_file() && !out.join("asset/Old.rdb").exists() && !d.0.join("romfs.new").exists());
     }
 
     #[test]
