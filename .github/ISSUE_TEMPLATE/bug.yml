@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in ACMM doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where do you play?
+      options:
+        - Emulator on Windows
+        - Emulator on Linux
+        - Real Switch
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: ACMM's report
+      description: In ACMM, open **Help → Copy report for a bug…**, click **Copy**, and paste it here. It leaves out your user name and keys, but have a quick look first. If ACMM doesn't start, tell us your ACMM version and system instead.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: mod
+    attributes:
+      label: Mod link
+      description: If it's about one mod, its GameBanana link.

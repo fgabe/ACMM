@@ -23,6 +23,7 @@
   <textarea class="field mono" rows="16" readonly aria-label="Report" value={store.report}></textarea>
   {#snippet footer()}
     <button class="btn" onclick={() => act.openFolder(store.snap?.app_dir)}>Open log folder</button>
+    <button class="btn" onclick={() => act.openLink('https://github.com/fgabe/ACMM/issues/new?template=bug.yml')}>Open a GitHub issue</button>
     <button class="btn" onclick={close}>Close</button>
     <button class="btn primary" onclick={copy}>Copy</button>
   {/snippet}
