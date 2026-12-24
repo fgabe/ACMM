@@ -1678,6 +1678,9 @@ pub fn apply(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
         if s.merging {
             s.merging = false;
             drop(s);
+            let message = "ACMM hit an internal error while merging. The previous merge was not replaced.".to_string();
+            log(&app, Level::Error, message.clone());
+            let _ = app.emit("merge-done", MergeDone { ok: false, message, warnings: 0 });
             changed(&app);
         }
     });
