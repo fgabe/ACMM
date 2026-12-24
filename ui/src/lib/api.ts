@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type TargetMode = 'recomp' | 'emulator';
-export const RECOMP_GITHUB_URL = 'https://github.com/fgabe/CataclysmEra';
 
 export type RecompInstall = {
   root: string;

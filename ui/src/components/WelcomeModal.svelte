@@ -1,7 +1,6 @@
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog';
-  import { openUrl } from '@tauri-apps/plugin-opener';
-  import { api, RECOMP_GITHUB_URL, type RecompInstall } from '../lib/api';
+  import { api, type RecompInstall } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { store } from '../lib/store.svelte';
 
@@ -74,11 +73,8 @@
           The community 60 FPS and graphics <span class="mono">.pchtxt</span> patches on GameBanana have known issues on Switch emulators (frame-pacing quirks, crashes in some scenes, and heavy CPU/GPU overhead).
         </p>
         <p class="muted">
-          If you want a smoother native PC experience, <strong>Cataclysm Era</strong> (the static recompilation) may be worth a look:
+          If you want a smoother native PC experience, <strong>Cataclysm Era</strong> (the static recompilation) may be worth a look.
         </p>
-        <button class="btn link-btn" onclick={() => openUrl(RECOMP_GITHUB_URL)}>
-          <Icon name="external" size={14} />{RECOMP_GITHUB_URL}
-        </button>
       </div>
       <div class="foot">
         <button class="btn" onclick={() => (step = 'pick')}>Back</button>
@@ -162,9 +158,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-  }
-  .link-btn {
-    align-self: flex-start;
   }
   .foot {
     display: flex;

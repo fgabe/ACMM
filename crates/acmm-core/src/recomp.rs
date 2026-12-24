@@ -8,8 +8,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const GITHUB_URL: &str = "https://github.com/fgabe/CataclysmEra";
-
 #[derive(Debug, Clone, Serialize)]
 pub struct RecompInstall {
     pub root: PathBuf,
