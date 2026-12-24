@@ -1233,6 +1233,8 @@ pub async fn extract_assets(app: AppHandle, ktids: Vec<String>, dest: Option<Pat
         }
         parsed.push(Ktid::from_file_name(std::path::Path::new(&format!("{t}.file"))).ok_or_else(|| format!("\"{t}\" isn't an asset id like 0x0041f7cb"))?);
     }
+    parsed.sort_unstable();
+    parsed.dedup();
     if parsed.is_empty() {
         return Err("Enter at least one asset id.".into());
     }
@@ -1408,8 +1410,9 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Settin
     }
     if let Some(v) = patch.merged_name {
         let v = v.trim();
-        if v.is_empty() || v.contains(['/', '\\']) {
-            return Err("The merged mod name can't be empty or contain slashes".into());
+        // Also refuses "." and "..", which would merge into another folder.
+        if v != acmm_core::package::safe_name(v) {
+            return Err("The merged mod name can't be empty, end with a dot, or contain / \\ : * ? \" < > |".into());
         }
         s.settings.merged_name = v.to_string();
     }
