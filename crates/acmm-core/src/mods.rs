@@ -852,38 +852,49 @@ fn extract_archive(src: &Path, dest: &Path) -> Result<()> {
             sevenz_rust2::decompress_file(src, dest).map_err(|e| anyhow::anyhow!("extracting 7z: {e}"))?;
         }
         "rar" => extract_rar(src, dest)?,
-        _ => bail!("Unsupported file type .{ext}. Use a .zip or .7z archive, or a folder."),
+        _ => bail!("Unsupported file type .{ext}. Use a .zip, .7z or .rar archive, or a folder."),
     }
     Ok(())
 }
 
+/// The RAR format is closed, so this uses whichever tool the system has. Windows 10 and later ship one.
 fn extract_rar(src: &Path, dest: &Path) -> Result<()> {
     let dest_str = dest.to_string_lossy();
     let src_str = src.to_string_lossy();
     let out_flag = format!("-o{dest_str}");
+    // An empty password, so a locked archive fails instead of asking for one.
     let attempts: &[(&str, &[&str])] = &[
-        ("unrar", &["x", "-y", "-idq", &src_str, &dest_str]),
-        ("7z", &["x", "-y", &out_flag, &src_str]),
-        ("7zz", &["x", "-y", &out_flag, &src_str]),
+        ("unrar", &["x", "-y", "-idq", "-p-", &src_str, &dest_str]),
+        ("7z", &["x", "-y", "-p", &out_flag, &src_str]),
+        ("7zz", &["x", "-y", "-p", &out_flag, &src_str]),
         ("bsdtar", &["-xf", &src_str, "-C", &dest_str]),
         // Windows' own tar is bsdtar.
         ("tar", &["-xf", &src_str, "-C", &dest_str]),
     ];
+    let mut could_read = false;
     for (bin, args) in attempts {
+        // Don't mistake what a failed tool left behind for the next one's work.
+        std::fs::remove_dir_all(dest)?;
+        std::fs::create_dir_all(dest)?;
         let mut cmd = std::process::Command::new(bin);
-        cmd.args(*args);
+        cmd.args(*args).stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        if let Ok(status) = cmd.status()
-            && status.success()
-        {
+        let Ok(out) = cmd.output() else { continue };
+        // bsdtar calls a cut-off archive a success, without extracting anything.
+        if out.status.success() && std::fs::read_dir(dest)?.next().is_some() {
             return Ok(());
         }
+        // GNU tar is on every Linux and never reads RAR.
+        could_read |= cfg!(windows) || *bin != "tar";
     }
-    bail!("RAR archives require `unrar`, `7z`, or `bsdtar` installed. Or extract it manually and use \"Install from folder\".")
+    if could_read {
+        bail!("Couldn't open this .rar. It may be damaged, incomplete or password-protected. Try downloading it again, or extract it yourself and install the folder.");
+    }
+    bail!("Opening .rar files needs `unrar`, `7z` or `bsdtar`. Install one of them, or extract the file yourself and install the folder.")
 }
 
 pub fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
@@ -955,6 +966,28 @@ mod tests {
         assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), seen.len(), "{seen:?}");
         meta.name = "Renamed".into();
         assert_eq!(&meta.stamp("n"), seen.last().unwrap());
+    }
+
+    #[test]
+    fn opens_rar_and_refuses_a_cut_off_one() {
+        let rar = include_bytes!("../test-data/mod.rar");
+        let tmp = std::env::temp_dir().join(format!("acmm-rar-{}", unique_suffix()));
+        let out = tmp.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (whole, cut) = (tmp.join("mod.rar"), tmp.join("cut.rar"));
+        std::fs::write(&whole, rar).unwrap();
+        std::fs::write(&cut, &rar[..90]).unwrap();
+        match extract_archive(&whole, &out) {
+            Ok(()) => {
+                assert_eq!(std::fs::read(out.join("My Mod/romfs/asset/data/0x8d932507.file")).unwrap(), b"IDRK-test");
+                let e = extract_archive(&cut, &out).unwrap_err().to_string();
+                assert!(e.contains("damaged"), "{e}");
+                assert!(std::fs::read_dir(&out).unwrap().next().is_none(), "the first mod's files are still there");
+            }
+            // Windows has its own tool; a bare Linux may have none that reads RAR.
+            Err(e) => assert!(!cfg!(windows), "{e}"),
+        }
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

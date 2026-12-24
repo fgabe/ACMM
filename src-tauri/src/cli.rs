@@ -11,7 +11,7 @@ Without a command the graphical interface starts.
 
 Commands:
   list                         List installed mods in the current profile
-  install <zip|7z|folder>      Install a mod (first option if there are several)
+  install <zip|7z|rar|folder>  Install a mod (first option if there are several)
   merge [--profile NAME]       Merge enabled mods into the configured output folder
   check                        Report problems with the enabled mods and setup
   package <mod> [--out DIR] [--standalone]

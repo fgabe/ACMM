@@ -43,7 +43,7 @@
     <div class="install">
       <div class="drop" class:active={store.dragOver}>
         <Icon name="download" size={22} />
-        <span>Drop .zip, .7z or mod folders anywhere on this window</span>
+        <span>Drop .zip, .7z, .rar or mod folders anywhere on this window</span>
       </div>
       <div class="btns">
         <button class="btn" onclick={act.installArchives}><Icon name="archive" size={15} />Archive…</button>

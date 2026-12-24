@@ -5,7 +5,7 @@ import { api } from './api';
 import { store } from './store.svelte';
 
 export async function installArchives() {
-  const picked = await open({ title: 'Install mod archive', multiple: true, filters: [{ name: 'Mod archives', extensions: ['zip', '7z'] }] });
+  const picked = await open({ title: 'Install mod archive', multiple: true, filters: [{ name: 'Mod archives', extensions: ['zip', '7z', 'rar'] }] });
   for (const p of picked ?? []) store.queueInstall(p);
 }
 
