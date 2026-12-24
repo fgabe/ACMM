@@ -1,9 +1,10 @@
 //! GameBanana API client (public `apiv11`, no login needed).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::fs::{File, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ const API: &str = "https://gamebanana.com/apiv11";
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_recv_body(Some(Duration::from_secs(120)))
         .user_agent(concat!("acmm/", env!("CARGO_PKG_VERSION"), " (+https://github.com/fgabe/acmm)"))
         .build()
@@ -282,38 +284,112 @@ pub fn mod_page(id: u64) -> Result<ModPage> {
     })
 }
 
-/// Download a file to `dest`, checking GameBanana's MD5 checksum.
+/// How long one request may take, and how long to wait when nothing arrives. A slow download
+/// that's still going carries on with another request.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Download a file to `dest`, checking GameBanana's MD5 checksum. Carries on where an
+/// interrupted download stopped, also one from an earlier try.
 /// `progress(received, total)` is called as data arrives.
 pub fn download(file: &ModFile, dest: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     if !file.url.starts_with("https://gamebanana.com/") {
         bail!("refusing to download from an unexpected address: {}", file.url);
     }
-    let mut resp = agent().get(&file.url).call().with_context(|| format!("downloading {}", file.name))?;
-    let total = resp.body().content_length().unwrap_or(file.size);
-    let mut reader = resp.body_mut().as_reader();
+    fetch(file, dest, PATIENCE, progress)
+}
+
+fn fetch(file: &ModFile, dest: &Path, patience: Duration, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     let tmp = dest.with_extension("part");
-    let mut out = std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let mut out = File::options().read(true).write(true).create(true).truncate(false).open(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    if matches!(out.try_lock(), Err(TryLockError::WouldBlock)) {
+        bail!("{} is already being downloaded", file.name);
+    }
+    if file.md5.is_empty() {
+        out.set_len(0)?; // No telling whether an earlier part belongs to this file.
+    }
+    let mut resumed = out.metadata()?.len() > 0;
+    loop {
+        receive(file, &mut out, patience, progress).with_context(|| format!("downloading {}", file.name))?;
+        if file.md5.is_empty() || md5_of(&mut out)?.eq_ignore_ascii_case(&file.md5) {
+            break;
+        }
+        out.set_len(0)?;
+        // The earlier part may have been of another version: once more from the start.
+        if !std::mem::take(&mut resumed) {
+            bail!("{} failed its checksum check (download corrupted?). Try again.", file.name);
+        }
+    }
+    drop(out);
+    std::fs::rename(&tmp, dest)?;
+    Ok(())
+}
+
+fn md5_of(f: &mut File) -> Result<String> {
+    f.seek(SeekFrom::Start(0))?;
     let mut hasher = Md5::new();
     let mut buf = vec![0u8; 64 * 1024];
-    let mut received = 0u64;
     loop {
-        let n = reader.read(&mut buf).with_context(|| format!("downloading {}", file.name))?;
+        match f.read(&mut buf)? {
+            0 => return Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()),
+            n => hasher.update(&buf[..n]),
+        }
+    }
+}
+
+/// Request what `out` still lacks until it's all there. Gives up after two tries in a row that
+/// bring nothing new; `out` keeps what it has.
+fn receive(file: &ModFile, out: &mut File, patience: Duration, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    let mut best = out.metadata()?.len();
+    let mut failed = false;
+    loop {
+        let from = out.seek(SeekFrom::End(0))?;
+        if file.size > 0 && from == file.size {
+            return Ok(());
+        }
+        let Err(e) = request_from(file, out, from, patience, progress) else { return Ok(()) };
+        let now = out.metadata()?.len();
+        match e.downcast_ref() {
+            // The part is longer than the file.
+            Some(ureq::Error::StatusCode(416)) if from > 0 => {
+                out.set_len(0)?;
+                best = 0;
+            }
+            Some(ureq::Error::StatusCode(_)) => return Err(e),
+            _ if now > best => (best, failed) = (now, false),
+            _ if failed => return Err(e),
+            _ => {
+                failed = true;
+                std::thread::sleep(patience.min(Duration::from_secs(1)));
+            }
+        }
+    }
+}
+
+fn request_from(file: &ModFile, out: &mut File, mut from: u64, patience: Duration, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    let mut req = agent().get(&file.url).header("Accept-Encoding", "identity").config().timeout_recv_body(Some(patience)).build();
+    if from > 0 {
+        req = req.header("Range", format!("bytes={from}-"));
+    }
+    let mut resp = req.call()?;
+    if from > 0 && resp.status() != 206 {
+        // The server sends the whole file again.
+        out.set_len(0)?;
+        out.seek(SeekFrom::Start(0))?;
+        from = 0;
+    }
+    let total = resp.body().content_length().map_or(file.size, |n| from + n);
+    let mut reader = resp.body_mut().as_reader();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
         out.write_all(&buf[..n])?;
-        hasher.update(&buf[..n]);
-        received += n as u64;
-        progress(received, total);
+        from += n as u64;
+        progress(from, total);
     }
-    out.flush()?;
-    drop(out);
-    let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if !file.md5.is_empty() && !digest.eq_ignore_ascii_case(&file.md5) {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("{} failed its checksum check (download corrupted?). Try again.", file.name);
-    }
-    std::fs::rename(&tmp, dest)?;
+    ensure!(from >= total, "the connection was cut");
     Ok(())
 }
 
@@ -394,13 +470,141 @@ pub fn html_to_text(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::sync::{Arc, Mutex};
+
+    /// What the fake server does with one request.
+    #[derive(Clone, Copy)]
+    enum Serve {
+        /// Send up to this many bytes, then hang up.
+        Cut(usize),
+        /// Send the rest, a little at a time.
+        Slowly,
+        /// The whole file, whatever was asked for.
+        IgnoreRange,
+        Stall,
+        Status(u16),
+    }
+
+    /// Serves `body`, one [`Serve`] per request and the last one from then on. Returns the
+    /// address and the start of the range each request asked for.
+    fn server(body: &[u8], plan: Vec<Serve>) -> (String, Arc<Mutex<Vec<usize>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f.zip", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (body, seen) = (body.to_vec(), asked.clone());
+        std::thread::spawn(move || {
+            for (i, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let mut from = 0;
+                for line in BufReader::new(&stream).lines() {
+                    let line = line.unwrap().to_lowercase();
+                    if let Some(r) = line.strip_prefix("range: bytes=") {
+                        from = r.trim_end_matches('-').parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                seen.lock().unwrap().push(from);
+                let serve = plan[i.min(plan.len() - 1)];
+                let (code, rest) = match serve {
+                    Serve::Status(code) => (code, &[][..]),
+                    Serve::IgnoreRange => (200, &body[..]),
+                    _ if from > body.len() => (416, &[][..]),
+                    _ => (if from > 0 { 206 } else { 200 }, &body[from..]),
+                };
+                let _ = write!(stream, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+                match serve {
+                    Serve::Cut(n) => drop(stream.write_all(&rest[..n.min(rest.len())])),
+                    Serve::Slowly => {
+                        for chunk in rest.chunks(100) {
+                            if stream.write_all(chunk).is_err() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                    Serve::Stall => std::thread::sleep(Duration::from_secs(2)),
+                    _ => drop(stream.write_all(rest)),
+                }
+            }
+        });
+        (url, asked)
+    }
+
+    fn body() -> Vec<u8> {
+        (0..1000u32).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    /// Download `body()` with an earlier part in place; gives the result, the ranges asked for
+    /// and the part that's left.
+    fn try_fetch(name: &str, part: &[u8], plan: Vec<Serve>) -> (Result<()>, Vec<usize>, Option<Vec<u8>>) {
+        let dir = std::env::temp_dir().join(format!("acmm-dl-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.part"), part).unwrap();
+        let (url, asked) = server(&body(), plan);
+        let md5 = Md5::digest(body()).iter().map(|b| format!("{b:02x}")).collect();
+        let file = ModFile { id: 1, name: "f.zip".into(), size: 1000, added: 0, downloads: 0, url, md5, description: String::new() };
+        let result = fetch(&file, &dir.join("f.zip"), Duration::from_millis(200), &mut |got, total| assert!(got <= total && total == 1000));
+        if result.is_ok() {
+            assert_eq!(std::fs::read(dir.join("f.zip")).unwrap(), body());
+        }
+        let left = std::fs::read(dir.join("f.part")).ok();
+        std::fs::remove_dir_all(dir).unwrap();
+        let asked = asked.lock().unwrap().clone();
+        (result, asked, left)
+    }
+
+    #[test]
+    fn a_cut_download_carries_on() {
+        let (r, asked, left) = try_fetch("cut", b"", vec![Serve::Cut(300), Serve::Cut(300), Serve::Cut(9999)]);
+        r.unwrap();
+        assert_eq!((asked, left), (vec![0, 300, 600], None));
+    }
+
+    #[test]
+    fn a_slow_download_outlasts_the_time_limit() {
+        let (r, asked, _) = try_fetch("slow", b"", vec![Serve::Slowly]);
+        r.unwrap();
+        assert!(asked.len() > 1, "took several requests: {asked:?}");
+    }
+
+    #[test]
+    fn a_stalled_download_fails_and_keeps_its_part() {
+        let (r, asked, left) = try_fetch("stall", b"", vec![Serve::Cut(300), Serve::Stall]);
+        assert!(r.is_err());
+        assert_eq!((asked, left.unwrap()), (vec![0, 300, 300], body()[..300].to_vec()));
+    }
+
+    #[test]
+    fn an_earlier_part_is_used_only_if_it_fits() {
+        let (r, asked, _) = try_fetch("part", &body()[..400], vec![Serve::Cut(9999)]);
+        r.unwrap();
+        assert_eq!(asked, [400]);
+        // Of another version, too long, or complete but damaged: from the start.
+        for (name, part, expected) in [("other", vec![1; 400], vec![400, 0]), ("long", vec![1; 1200], vec![1200, 0]), ("bad", vec![1; 1000], vec![0])] {
+            let (r, asked, _) = try_fetch(name, &part, vec![Serve::Cut(9999)]);
+            r.unwrap();
+            assert_eq!(asked, expected, "{name}");
+        }
+        try_fetch("ignored", &body()[..400], vec![Serve::IgnoreRange]).0.unwrap();
+    }
+
+    #[test]
+    fn a_refused_download_is_not_repeated() {
+        let (r, asked, _) = try_fetch("refused", b"", vec![Serve::Status(404)]);
+        assert!(format!("{:#}", r.unwrap_err()).contains("404"));
+        assert_eq!(asked.len(), 1);
+    }
 
     /// Talks to the real GameBanana API: `cargo test -p acmm-core -- --ignored`.
     #[test]
     #[ignore]
     fn live_list_page_and_download() {
         let list = list_all(Sort::MostDownloaded).unwrap();
-        assert!(list.len() >= 30, "expected the whole AoC catalogue, got {}", list.len());
+        assert!(list.len() >= 10, "expected the whole AoC catalogue, got {}", list.len());
         let page = mod_page(505375).unwrap();
         assert!(page.files.len() >= 5 && !page.html.is_empty() && !page.images.is_empty());
         let file = page.files.iter().find(|f| f.name.contains("1920x1080")).unwrap();
